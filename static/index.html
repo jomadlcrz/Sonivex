@@ -354,7 +354,10 @@
                     <span class="ai-badge">AI DJ</span>
                     <span class="ai-sub">Build playlists, pick best audio, or organize your library</span>
                   </div>
-                  <button type="button" id="ai-setup-btn" class="trim-clear-btn">Configure</button>
+                  <div class="ai-header-actions">
+                    <button type="button" id="ai-clear-btn" class="trim-clear-btn hidden">New Chat</button>
+                    <button type="button" id="ai-setup-btn" class="trim-clear-btn">Configure</button>
+                  </div>
                 </div>
 
                 <form id="ai-form" class="ai-form" autocomplete="off">
@@ -385,8 +388,7 @@
                 </div>
 
                 <div id="ai-response" class="ai-response hidden" role="status" aria-live="polite">
-                  <div id="ai-reply-text" class="ai-reply-text"></div>
-                  <ul id="ai-steps-list" class="ai-steps-list hidden"></ul>
+                  <div id="ai-chat-thread" class="ai-chat-thread"></div>
                 </div>
               </section>
 
@@ -449,6 +451,14 @@
                   />
                   <button
                     type="button"
+                    id="sort-library-btn"
+                    class="btn btn-secondary btn-sm"
+                    title="Switch sort order between Newest and A–Z"
+                  >
+                    Newest
+                  </button>
+                  <button
+                    type="button"
                     id="filter-corrupted-btn"
                     class="btn btn-danger-ghost btn-sm hidden"
                     title="Show only corrupted/zeroed audio files"
@@ -456,6 +466,8 @@
                     Corrupted
                   </button>
                 </div>
+
+                <div id="library-folders" class="library-folders hidden" role="tablist" aria-label="Filter by folder"></div>
 
                 <div id="corrupted-actions-bar" class="corrupted-actions-bar hidden">
                   <span id="corrupted-actions-note" class="corrupted-actions-note">

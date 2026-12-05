@@ -158,10 +158,14 @@ def _write_audio_tags(
 
 
 def _safe_resolve_in_dir(out_dir: Path, filename: str) -> Path | None:
-    if not filename or "/" in filename or "\\" in filename or filename in (".", ".."):
+    if not filename or filename.startswith(("/", "\\")):
         return None
-    p = (out_dir / filename).resolve()
-    if p.parent != out_dir.resolve() or not p.exists() or not p.is_file():
+    root = out_dir.resolve()
+    try:
+        p = (root / filename).resolve()
+    except OSError:
+        return None
+    if root not in p.parents or not p.exists() or not p.is_file():
         return None
     return p
 
@@ -205,14 +209,23 @@ class AgentToolkit:
         files: list[dict[str, Any]] = []
         if self.output_dir.exists():
             items = sorted(
-                (p for p in self.output_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS),
+                (
+                    p
+                    for p in self.output_dir.rglob("*")
+                    if p.is_file()
+                    and p.suffix.lower() in AUDIO_EXTENSIONS
+                    and not any(part.startswith(".") for part in p.relative_to(self.output_dir).parts)
+                ),
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )
             for p in items[:cap]:
+                rel = p.relative_to(self.output_dir).as_posix()
+                folder = p.parent.relative_to(self.output_dir).as_posix() if p.parent != self.output_dir else ""
                 files.append(
                     {
-                        "filename": p.name,
+                        "filename": rel,
+                        "folder": folder,
                         "format": p.suffix.lower().lstrip("."),
                         "corrupted": not is_valid_audio_file(p),
                     }
@@ -335,7 +348,13 @@ def _http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str] |
         raise RuntimeError(f"Could not reach AI provider: {exc}") from exc
 
 
-def _run_gemini_loop(prompt: str, api_key: str, model: str, toolkit: AgentToolkit) -> str:
+def _run_gemini_loop(
+    prompt: str,
+    api_key: str,
+    model: str,
+    toolkit: AgentToolkit,
+    history: list[dict[str, str]] | None = None,
+) -> str:
     key = api_key.strip() or os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         raise ValueError(
@@ -345,7 +364,13 @@ def _run_gemini_loop(prompt: str, api_key: str, model: str, toolkit: AgentToolki
     model_name = model.strip() or "gemini-2.5-flash"
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={key}"
 
-    contents: list[dict[str, Any]] = [{"role": "user", "parts": [{"text": prompt}]}]
+    contents: list[dict[str, Any]] = []
+    for item in (history or [])[-10:]:
+        role = "model" if item.get("role") == "assistant" else "user"
+        text = str(item.get("text") or "").strip()
+        if text:
+            contents.append({"role": role, "parts": [{"text": text}]})
+    contents.append({"role": "user", "parts": [{"text": prompt}]})
     tools_payload = [{"functionDeclarations": TOOL_SCHEMAS}]
 
     for _ in range(MAX_AGENT_STEPS):
@@ -387,16 +412,25 @@ def _run_gemini_loop(prompt: str, api_key: str, model: str, toolkit: AgentToolki
     return "Finished executing the requested steps."
 
 
-def _run_ollama_loop(prompt: str, base_url: str, model: str, toolkit: AgentToolkit) -> str:
+def _run_ollama_loop(
+    prompt: str,
+    base_url: str,
+    model: str,
+    toolkit: AgentToolkit,
+    history: list[dict[str, str]] | None = None,
+) -> str:
     root = (base_url.strip() or "http://127.0.0.1:11434").rstrip("/")
     model_name = model.strip() or "llama3.2"
     endpoint = f"{root}/api/chat"
 
     ollama_tools = [{"type": "function", "function": schema} for schema in TOOL_SCHEMAS]
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": prompt},
-    ]
+    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for item in (history or [])[-10:]:
+        role = "assistant" if item.get("role") == "assistant" else "user"
+        text = str(item.get("text") or "").strip()
+        if text:
+            messages.append({"role": role, "content": text})
+    messages.append({"role": "user", "content": prompt})
 
     for _ in range(MAX_AGENT_STEPS):
         body = {
@@ -438,6 +472,7 @@ def run_ai_agent(
     enqueue_fn: Callable[[str], dict[str, Any]],
     cookies_browser: str = "",
     dvd_safe_names: bool = False,
+    history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Run the AI DJ agent loop and return reply, executed steps, and counters."""
     cleaned = prompt.strip()
@@ -453,9 +488,9 @@ def run_ai_agent(
 
     prov = (provider or "gemini").strip().lower()
     if prov == "ollama":
-        reply = _run_ollama_loop(cleaned, ollama_url, model, toolkit)
+        reply = _run_ollama_loop(cleaned, ollama_url, model, toolkit, history=history)
     else:
-        reply = _run_gemini_loop(cleaned, api_key, model, toolkit)
+        reply = _run_gemini_loop(cleaned, api_key, model, toolkit, history=history)
 
     return {
         "reply": reply,

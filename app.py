@@ -161,6 +161,7 @@ class SettingsRequest(BaseModel):
 
 class AiRunRequest(BaseModel):
     prompt: str
+    history: list[dict[str, str]] = Field(default_factory=list)
     bitrate: str = "320"
     audio_format: str = "mp3"
     embed_metadata: bool = True
@@ -351,16 +352,34 @@ _worker_thread.start()
 
 
 def _resolve_download_file(filename: str) -> Path:
-    """Resolve a filename safely within current output_dir, blocking path traversal."""
-    out_dir = _get_output_dir()
-    if not filename or "/" in filename or "\\" in filename or filename in (".", ".."):
+    """Resolve a relative path safely within current output_dir (supports subfolders, blocks traversal)."""
+    out_dir = _get_output_dir().resolve()
+    if not filename or filename.startswith(("/", "\\")):
         raise HTTPException(status_code=400, detail="Invalid filename.")
-    candidate = (out_dir / filename).resolve()
-    if candidate.parent != out_dir.resolve():
+    try:
+        candidate = (out_dir / filename).resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Invalid filename.") from exc
+    if out_dir not in candidate.parents:
         raise HTTPException(status_code=400, detail="Invalid filename.")
     if not candidate.exists() or not candidate.is_file():
         raise HTTPException(status_code=404, detail="File not found.")
     return candidate
+
+
+def _iter_audio_files(out_dir: Path) -> list[Path]:
+    """Return all non-hidden audio files in out_dir and its subfolders, newest first."""
+    if not out_dir.exists():
+        return []
+    found = [
+        p
+        for p in out_dir.rglob("*")
+        if p.is_file()
+        and p.suffix.lower() in AUDIO_EXTENSIONS
+        and not any(part.startswith(".") for part in p.relative_to(out_dir).parts)
+    ]
+    found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return found
 
 
 def _read_audio_info(path: Path) -> tuple[float, int]:
@@ -546,6 +565,7 @@ def run_ai_dj(payload: AiRunRequest) -> dict[str, Any]:
             enqueue_fn=_enqueue_one,
             cookies_browser=cookies_browser,
             dvd_safe_names=dvd_safe_names,
+            history=payload.history,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -985,38 +1005,42 @@ def clear_finished_jobs() -> dict[str, int]:
 
 @app.get("/api/files")
 def list_files() -> dict[str, Any]:
-    out_dir = _get_output_dir()
+    out_dir = _get_output_dir().resolve()
     files: list[dict[str, Any]] = []
+    folders_set: set[str] = set()
     corrupted_count = 0
-    if out_dir.exists():
-        audio_files = sorted(
-            (p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
+
+    for path in _iter_audio_files(out_dir):
+        stat = path.stat()
+        corrupted = not is_valid_audio_file(path)
+        if corrupted:
+            corrupted_count += 1
+            duration, bitrate = 0.0, 0
+        else:
+            duration, bitrate = _read_audio_info(path)
+        rel_posix = path.relative_to(out_dir).as_posix()
+        folder = path.parent.relative_to(out_dir).as_posix() if path.parent != out_dir else ""
+        if folder:
+            folders_set.add(folder)
+        ext = path.suffix.lower().lstrip(".")
+        encoded_rel = quote(rel_posix, safe="/")
+        files.append(
+            {
+                "filename": rel_posix,
+                "basename": path.name,
+                "folder": folder,
+                "title": path.stem,
+                "format": ext,
+                "corrupted": corrupted,
+                "size_bytes": stat.st_size,
+                "modified_at": stat.st_mtime,
+                "duration": round(duration, 1),
+                "bitrate": bitrate,
+                "url": f"/api/files/{encoded_rel}",
+                "download_url": f"/api/files/{encoded_rel}?download=1",
+            }
         )
-        for path in audio_files:
-            stat = path.stat()
-            corrupted = not is_valid_audio_file(path)
-            if corrupted:
-                corrupted_count += 1
-                duration, bitrate = 0.0, 0
-            else:
-                duration, bitrate = _read_audio_info(path)
-            ext = path.suffix.lower().lstrip(".")
-            files.append(
-                {
-                    "filename": path.name,
-                    "title": path.stem,
-                    "format": ext,
-                    "corrupted": corrupted,
-                    "size_bytes": stat.st_size,
-                    "modified_at": stat.st_mtime,
-                    "duration": round(duration, 1),
-                    "bitrate": bitrate,
-                    "url": f"/api/files/{quote(path.name)}",
-                    "download_url": f"/api/files/{quote(path.name)}?download=1",
-                }
-            )
+
     disk_free_bytes = 0
     disk_total_bytes = 0
     try:
@@ -1027,6 +1051,7 @@ def list_files() -> dict[str, Any]:
         pass
     return {
         "files": files,
+        "folders": sorted(folders_set, key=str.lower),
         "corrupted_count": corrupted_count,
         "downloads_dir": str(out_dir),
         "drive_label": out_dir.drive or str(out_dir),
@@ -1036,23 +1061,27 @@ def list_files() -> dict[str, Any]:
 
 
 @app.get("/api/files-zip")
-def download_files_zip(q: str = Query(default="")) -> StreamingResponse:
-    out_dir = _get_output_dir()
+def download_files_zip(q: str = Query(default=""), folder: str = Query(default="")) -> StreamingResponse:
+    out_dir = _get_output_dir().resolve()
     filter_text = q.strip().lower()
-    audio_files = sorted(
-        (p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
+    folder_filter = folder.strip()
+    audio_files = _iter_audio_files(out_dir)
+    if folder_filter == "__root__":
+        audio_files = [p for p in audio_files if p.parent == out_dir]
+    elif folder_filter:
+        audio_files = [
+            p for p in audio_files
+            if p.parent != out_dir and p.parent.relative_to(out_dir).as_posix() == folder_filter
+        ]
     if filter_text:
-        audio_files = [p for p in audio_files if filter_text in p.name.lower()]
+        audio_files = [p for p in audio_files if filter_text in p.relative_to(out_dir).as_posix().lower()]
     if not audio_files:
         raise HTTPException(status_code=404, detail="No matching audio files to zip.")
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
         for path in audio_files:
-            zf.write(path, arcname=path.name)
+            zf.write(path, arcname=path.relative_to(out_dir).as_posix())
     buf.seek(0)
 
     return StreamingResponse(
@@ -1062,7 +1091,24 @@ def download_files_zip(q: str = Query(default="")) -> StreamingResponse:
     )
 
 
-@app.get("/api/files/{filename}")
+@app.post("/api/files/delete-corrupted")
+def delete_all_corrupted() -> dict[str, Any]:
+    out_dir = _get_output_dir().resolve()
+    deleted_count = 0
+    freed_bytes = 0
+    for path in _iter_audio_files(out_dir):
+        if not is_valid_audio_file(path):
+            size = path.stat().st_size
+            try:
+                path.unlink()
+                deleted_count += 1
+                freed_bytes += size
+            except OSError:
+                pass
+    return {"deleted_count": deleted_count, "freed_bytes": freed_bytes}
+
+
+@app.api_route("/api/files/{filename:path}", methods=["GET", "HEAD"])
 def get_file(filename: str, download: int = Query(default=0)) -> FileResponse:
     path = _resolve_download_file(filename)
     mime = MIME_BY_EXT.get(path.suffix.lower(), "application/octet-stream")
@@ -1071,53 +1117,33 @@ def get_file(filename: str, download: int = Query(default=0)) -> FileResponse:
     return FileResponse(str(path), media_type=mime)
 
 
-@app.patch("/api/files/{filename}")
+@app.patch("/api/files/{filename:path}")
 def rename_file(filename: str, payload: RenameRequest) -> dict[str, str]:
     path = _resolve_download_file(filename)
     new_stem = _INVALID_NAME_CHARS.sub("", payload.new_name.strip()).strip(" .")
     if not new_stem:
         raise HTTPException(status_code=400, detail="Enter a valid filename.")
-    # Strip duplicate extension if user typed it
     if new_stem.lower().endswith(path.suffix.lower()):
         new_stem = new_stem[: -len(path.suffix)].strip()
     if not new_stem:
         raise HTTPException(status_code=400, detail="Enter a valid filename.")
 
     target = path.with_name(f"{new_stem}{path.suffix}")
+    out_dir = _get_output_dir().resolve()
     if target.resolve() == path.resolve():
-        return {"filename": path.name, "title": path.stem}
+        return {"filename": path.relative_to(out_dir).as_posix(), "title": path.stem}
     if target.exists():
         raise HTTPException(status_code=409, detail="A file with that name already exists.")
 
     path.rename(target)
-    return {"filename": target.name, "title": target.stem}
+    return {"filename": target.relative_to(out_dir).as_posix(), "title": target.stem}
 
 
-@app.delete("/api/files/{filename}")
+@app.delete("/api/files/{filename:path}")
 def delete_file(filename: str) -> dict[str, str]:
     path = _resolve_download_file(filename)
     path.unlink()
     return {"deleted": filename}
-
-
-@app.post("/api/files/delete-corrupted")
-def delete_all_corrupted() -> dict[str, Any]:
-    out_dir = _get_output_dir()
-    deleted_count = 0
-    freed_bytes = 0
-    if out_dir.exists():
-        for path in list(out_dir.iterdir()):
-            if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
-                continue
-            if not is_valid_audio_file(path):
-                size = path.stat().st_size
-                try:
-                    path.unlink()
-                    deleted_count += 1
-                    freed_bytes += size
-                except OSError:
-                    pass
-    return {"deleted_count": deleted_count, "freed_bytes": freed_bytes}
 
 
 @app.post("/api/open-folder")

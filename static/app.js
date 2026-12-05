@@ -34,11 +34,11 @@
     aiForm: document.getElementById("ai-form"),
     aiPrompt: document.getElementById("ai-prompt"),
     aiRunBtn: document.getElementById("ai-run-btn"),
+    aiClearBtn: document.getElementById("ai-clear-btn"),
     aiSetupBtn: document.getElementById("ai-setup-btn"),
     aiChips: document.getElementById("ai-chips"),
     aiResponse: document.getElementById("ai-response"),
-    aiReplyText: document.getElementById("ai-reply-text"),
-    aiStepsList: document.getElementById("ai-steps-list"),
+    aiChatThread: document.getElementById("ai-chat-thread"),
 
     form: document.getElementById("convert-form"),
     singleRow: document.getElementById("single-input-row"),
@@ -85,6 +85,8 @@
     librarySummary: document.getElementById("library-summary"),
     librarySearchWrap: document.getElementById("library-search-wrap"),
     librarySearch: document.getElementById("library-search"),
+    sortLibraryBtn: document.getElementById("sort-library-btn"),
+    libraryFolders: document.getElementById("library-folders"),
     filterCorruptedBtn: document.getElementById("filter-corrupted-btn"),
     corruptedActionsBar: document.getElementById("corrupted-actions-bar"),
     deleteAllCorruptedBtn: document.getElementById("delete-all-corrupted-btn"),
@@ -112,6 +114,10 @@
   let queueInitialized = false;
   let queueEventSource = null;
   let allLibraryFiles = [];
+  let libraryFoldersList = [];
+  let selectedFolder = ""; // "" = All, "__root__" = Root only, else subfolder name
+  let librarySort = localStorage.getItem("sonivex_sort") || "newest"; // "newest" | "az"
+  let aiChatHistory = []; // [{ role: "user"|"assistant", text, steps? }]
   let lastSearchResults = [];
   let diskFreeBytes = 0;
   let driveLabel = "";
@@ -558,6 +564,55 @@
     }
   }
 
+  function renderAiChatThread(pendingText = "") {
+    if (aiChatHistory.length === 0 && !pendingText) {
+      el.aiResponse.classList.add("hidden");
+      el.aiClearBtn.classList.add("hidden");
+      el.aiChatThread.innerHTML = "";
+      return;
+    }
+
+    el.aiResponse.classList.remove("hidden");
+    el.aiClearBtn.classList.toggle("hidden", aiChatHistory.length === 0);
+    el.aiChatThread.innerHTML = "";
+
+    aiChatHistory.forEach((turn) => {
+      if (turn.role === "user") {
+        const bubble = document.createElement("div");
+        bubble.className = "ai-turn-user";
+        bubble.textContent = turn.text;
+        el.aiChatThread.append(bubble);
+      } else {
+        const card = document.createElement("div");
+        card.className = "ai-turn-assistant";
+        const body = document.createElement("div");
+        body.className = "ai-reply-text";
+        body.innerHTML = renderMarkdown(turn.text);
+        card.append(body);
+        if (turn.steps && turn.steps.length > 0) {
+          const ul = document.createElement("ul");
+          ul.className = "ai-steps-list";
+          turn.steps.forEach((step) => {
+            const li = document.createElement("li");
+            li.textContent = step;
+            ul.append(li);
+          });
+          card.append(ul);
+        }
+        el.aiChatThread.append(card);
+      }
+    });
+
+    if (pendingText) {
+      const card = document.createElement("div");
+      card.className = "ai-turn-assistant";
+      card.textContent = pendingText;
+      el.aiChatThread.append(card);
+    }
+
+    el.aiResponse.scrollTop = el.aiResponse.scrollHeight;
+  }
+
   async function handleAiSubmit(event) {
     event.preventDefault();
     const prompt = el.aiPrompt.value.trim();
@@ -566,12 +621,13 @@
       return;
     }
 
+    const priorHistory = aiChatHistory.slice(-10).map((t) => ({ role: t.role, text: t.text }));
+    aiChatHistory.push({ role: "user", text: prompt });
+    el.aiPrompt.value = "";
+    renderAiChatThread("AI DJ is searching and planning...");
+
     el.aiRunBtn.disabled = true;
     el.aiRunBtn.textContent = "Working...";
-    el.aiResponse.classList.remove("hidden");
-    el.aiReplyText.textContent = "AI DJ is searching and planning...";
-    el.aiStepsList.innerHTML = "";
-    el.aiStepsList.classList.add("hidden");
 
     try {
       const res = await fetch("/api/ai/run", {
@@ -579,6 +635,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt,
+          history: priorHistory,
           bitrate: selectedBitrate,
           audio_format: selectedFormat,
           embed_metadata: el.optMetadata.checked,
@@ -590,20 +647,19 @@
         throw new Error(data.detail || "AI DJ request failed.");
       }
 
-      el.aiReplyText.innerHTML = renderMarkdown(data.reply || "Done.");
-      const steps = data.steps || [];
-      if (steps.length > 0) {
-        el.aiStepsList.innerHTML = "";
-        steps.forEach((step) => {
-          const li = document.createElement("li");
-          li.textContent = step;
-          el.aiStepsList.append(li);
-        });
-        el.aiStepsList.classList.remove("hidden");
-      }
+      aiChatHistory.push({
+        role: "assistant",
+        text: data.reply || "Done.",
+        steps: data.steps || [],
+      });
+      renderAiChatThread();
 
       if (data.queued_count > 0) {
-        showToast(`AI DJ queued ${data.queued_count} ${data.queued_count === 1 ? "track" : "tracks"}`, "success", 3500);
+        showToast(
+          `AI DJ queued ${data.queued_count} ${data.queued_count === 1 ? "track" : "tracks"}`,
+          "success",
+          3500
+        );
         fetch("/api/queue")
           .then((r) => (r.ok ? r.json() : null))
           .then((q) => {
@@ -616,11 +672,13 @@
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "AI DJ request failed.";
-      el.aiReplyText.textContent = msg;
+      aiChatHistory.push({ role: "assistant", text: `**Error:** ${msg}`, steps: [] });
+      renderAiChatThread();
       showToast(msg, "error", 4500);
     } finally {
       el.aiRunBtn.disabled = false;
       el.aiRunBtn.textContent = "Ask AI";
+      el.aiPrompt.focus();
     }
   }
 
@@ -1082,11 +1140,23 @@
     }
   }
 
+  function sortLibraryList(list) {
+    if (librarySort === "az") {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+    }
+    return list;
+  }
+
   function getPlayableLibraryFiles() {
     const query = el.librarySearch.value.trim().toLowerCase();
-    return allLibraryFiles.filter(
-      (f) => !f.corrupted && (!query || f.filename.toLowerCase().includes(query))
-    );
+    const filtered = allLibraryFiles.filter((f) => {
+      if (f.corrupted) return false;
+      if (selectedFolder === "__root__" && f.folder) return false;
+      if (selectedFolder && selectedFolder !== "__root__" && f.folder !== selectedFolder) return false;
+      if (query && !f.filename.toLowerCase().includes(query)) return false;
+      return true;
+    });
+    return sortLibraryList(filtered);
   }
 
   function playAdjacentTrack(delta) {
@@ -1185,9 +1255,13 @@
     el.searchList.querySelectorAll(".search-item").forEach((row) => syncRow(row, row.dataset.streamKey));
   }
 
+  function encodeRelPath(relPath) {
+    return relPath.split("/").map(encodeURIComponent).join("/");
+  }
+
   async function deleteLibraryFile(filename) {
     try {
-      const res = await fetch(`/api/files/${encodeURIComponent(filename)}`, {
+      const res = await fetch(`/api/files/${encodeRelPath(filename)}`, {
         method: "DELETE",
       });
       if (res.ok) {
@@ -1242,7 +1316,7 @@
       }
       saveBtn.disabled = true;
       try {
-        const res = await fetch(`/api/files/${encodeURIComponent(file.filename)}`, {
+        const res = await fetch(`/api/files/${encodeRelPath(file.filename)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ new_name: next }),
@@ -1274,7 +1348,47 @@
     input.select();
   }
 
+  function renderFolderPills() {
+    if (libraryFoldersList.length === 0) {
+      el.libraryFolders.classList.add("hidden");
+      el.libraryFolders.innerHTML = "";
+      selectedFolder = "";
+      return;
+    }
+
+    if (
+      selectedFolder &&
+      selectedFolder !== "__root__" &&
+      !libraryFoldersList.includes(selectedFolder)
+    ) {
+      selectedFolder = "";
+    }
+
+    el.libraryFolders.classList.remove("hidden");
+    el.libraryFolders.innerHTML = "";
+
+    const pills = [
+      { key: "", label: "All" },
+      { key: "__root__", label: "Root" },
+      ...libraryFoldersList.map((f) => ({ key: f, label: f })),
+    ];
+
+    pills.forEach((p) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "folder-pill";
+      if (selectedFolder === p.key) btn.classList.add("active");
+      btn.textContent = p.label;
+      btn.addEventListener("click", () => {
+        selectedFolder = p.key;
+        renderLibrary();
+      });
+      el.libraryFolders.append(btn);
+    });
+  }
+
   function renderLibrary() {
+    renderFolderPills();
     const query = el.librarySearch.value.trim().toLowerCase();
     const totalCorrupted = allLibraryFiles.filter((f) => f.corrupted).length;
 
@@ -1292,18 +1406,27 @@
     el.deleteAllCorruptedBtn.textContent = `Delete All Corrupted (${totalCorrupted})`;
 
     let files = allLibraryFiles;
+    if (selectedFolder === "__root__") {
+      files = files.filter((f) => !f.folder);
+    } else if (selectedFolder) {
+      files = files.filter((f) => f.folder === selectedFolder);
+    }
     if (corruptedOnlyFilter) {
       files = files.filter((f) => f.corrupted);
     }
     if (query) {
       files = files.filter((f) => f.filename.toLowerCase().includes(query));
     }
+    files = sortLibraryList(files);
+    el.sortLibraryBtn.textContent = librarySort === "az" ? "A–Z" : "Newest";
 
     el.librarySearchWrap.classList.toggle("hidden", allLibraryFiles.length === 0);
     el.downloadZipBtn.classList.toggle("hidden", files.length === 0);
-    el.downloadZipBtn.href = query
-      ? `/api/files-zip?q=${encodeURIComponent(query)}`
-      : "/api/files-zip";
+    const zipParams = new URLSearchParams();
+    if (query) zipParams.set("q", query);
+    if (selectedFolder) zipParams.set("folder", selectedFolder);
+    const zipQs = zipParams.toString();
+    el.downloadZipBtn.href = zipQs ? `/api/files-zip?${zipQs}` : "/api/files-zip";
 
     if (allLibraryFiles.length === 0) {
       el.librarySummary.textContent = "No audio files saved yet";
@@ -1319,7 +1442,7 @@
         ? `  •  ${formatBytes(diskFreeBytes)} free${driveLabel ? ` on ${driveLabel}` : ""}`
         : "";
     el.librarySummary.textContent =
-      query || corruptedOnlyFilter
+      query || corruptedOnlyFilter || selectedFolder
         ? `Showing ${files.length} of ${allLibraryFiles.length} tracks  •  ${formatBytes(totalBytes)}${freeNote}`
         : `${files.length} ${files.length === 1 ? "track" : "tracks"}${corruptedNote}  •  ${formatBytes(totalBytes)}${freeNote}`;
 
@@ -1371,6 +1494,13 @@
         fmtPill.className = "fmt-pill";
         fmtPill.textContent = (file.format || "mp3").toUpperCase();
         metaEl.append(fmtPill);
+      }
+
+      if (file.folder && !selectedFolder) {
+        const folderPill = document.createElement("span");
+        folderPill.className = "track-folder-pill";
+        folderPill.textContent = file.folder;
+        metaEl.append(folderPill);
       }
 
       const metaParts = [];
@@ -1428,6 +1558,7 @@
       if (!res.ok) throw new Error();
       const data = await res.json();
       allLibraryFiles = data.files || [];
+      libraryFoldersList = data.folders || [];
       diskFreeBytes = data.disk_free_bytes || 0;
       driveLabel = data.drive_label || "";
       renderLibrary();
@@ -1443,6 +1574,11 @@
   el.previewClose.addEventListener("click", hidePreview);
   el.searchCloseBtn.addEventListener("click", hideSearchResults);
   el.librarySearch.addEventListener("input", renderLibrary);
+  el.sortLibraryBtn.addEventListener("click", () => {
+    librarySort = librarySort === "newest" ? "az" : "newest";
+    localStorage.setItem("sonivex_sort", librarySort);
+    renderLibrary();
+  });
   el.filterCorruptedBtn.addEventListener("click", () => {
     corruptedOnlyFilter = !corruptedOnlyFilter;
     renderLibrary();
@@ -1524,6 +1660,12 @@
   });
 
   el.aiForm.addEventListener("submit", handleAiSubmit);
+  el.aiClearBtn.addEventListener("click", () => {
+    aiChatHistory = [];
+    renderAiChatThread();
+    showToast("Started a new AI DJ chat", "info", 2000);
+    el.aiPrompt.focus();
+  });
   el.aiSetupBtn.addEventListener("click", () => {
     el.settingsPanel.classList.remove("hidden");
     el.toggleSettingsBtn.classList.add("is-active");
