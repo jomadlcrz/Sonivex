@@ -582,6 +582,41 @@ def clear_archive() -> dict[str, int]:
     return {"cleared": count}
 
 
+@app.post("/api/backup")
+def backup_library_to_c() -> dict[str, Any]:
+    """Copy all valid new/changed audio files (including subfolders) to C:\\Users\\...\\Music\\Sonivex Backup."""
+    out_dir = _get_output_dir().resolve()
+    backup_dir = (Path.home() / "Music" / "Sonivex Backup").resolve()
+    if out_dir == backup_dir:
+        raise HTTPException(status_code=400, detail="Save folder is already the backup folder.")
+
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    copied_count = 0
+    skipped_count = 0
+    copied_bytes = 0
+
+    for src in _iter_audio_files(out_dir):
+        if not is_valid_audio_file(src):
+            continue
+        rel = src.relative_to(out_dir)
+        dest = backup_dir / rel
+        src_size = src.stat().st_size
+        if dest.exists() and dest.stat().st_size == src_size:
+            skipped_count += 1
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+        copied_count += 1
+        copied_bytes += src_size
+
+    return {
+        "copied_count": copied_count,
+        "skipped_count": skipped_count,
+        "copied_bytes": copied_bytes,
+        "backup_dir": str(backup_dir),
+    }
+
+
 @app.post("/api/shutdown")
 def shutdown_server() -> dict[str, str]:
     def _exit_soon() -> None:

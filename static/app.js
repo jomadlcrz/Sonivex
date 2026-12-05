@@ -27,6 +27,7 @@
     settingsAiKeyStatus: document.getElementById("settings-ai-key-status"),
     settingsOllamaUrlWrap: document.getElementById("settings-ollama-url-wrap"),
     settingsOllamaUrl: document.getElementById("settings-ollama-url"),
+    backupLibraryBtn: document.getElementById("backup-library-btn"),
     shutdownServerBtn: document.getElementById("shutdown-server-btn"),
     resetFolderBtn: document.getElementById("reset-folder-btn"),
     saveSettingsBtn: document.getElementById("save-settings-btn"),
@@ -1694,6 +1695,35 @@
       }
     } catch {
       showToast("Could not clear archive", "error");
+    }
+  });
+
+  el.backupLibraryBtn.addEventListener("click", async () => {
+    const orig = el.backupLibraryBtn.textContent;
+    el.backupLibraryBtn.disabled = true;
+    el.backupLibraryBtn.textContent = "Backing up...";
+    try {
+      const res = await fetch("/api/backup", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Backup failed.");
+      if (data.copied_count > 0) {
+        showToast(
+          `Backed up ${data.copied_count} new ${data.copied_count === 1 ? "track" : "tracks"} (${formatBytes(data.copied_bytes)}) to Music\\Sonivex Backup`,
+          "success",
+          5000
+        );
+      } else {
+        showToast(
+          `Backup is already up to date (${data.skipped_count} tracks)`,
+          "info",
+          3500
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Backup failed.", "error", 4500);
+    } finally {
+      el.backupLibraryBtn.disabled = false;
+      el.backupLibraryBtn.textContent = orig;
     }
   });
 
