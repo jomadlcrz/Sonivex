@@ -413,6 +413,14 @@ def serve_index() -> FileResponse:
     return FileResponse(str(index_file))
 
 
+@app.get("/favicon.ico")
+def serve_favicon() -> FileResponse:
+    ico = STATIC_DIR / "favicon.ico"
+    if not ico.exists():
+        raise HTTPException(status_code=404, detail="Favicon not found.")
+    return FileResponse(str(ico), media_type="image/x-icon")
+
+
 @app.get("/api/health")
 def health_check() -> dict[str, Any]:
     system_ffmpeg = shutil.which("ffmpeg")
