@@ -1,6 +1,6 @@
 # Sonivex Local — YouTube to Audio + AI DJ
 
-A fast, local YouTube-to-MP3 / M4A / WAV web app built with Python, FastAPI, `yt-dlp`, and FFmpeg, styled after [Sonivex](https://github.com/jomadlcrz/Sonivex) with a 2-column desktop workspace, sticky mini-player, and an agentic **AI DJ** assistant.
+A fast, local YouTube-to-MP3 / M4A / WAV web app built with Python, FastAPI, `yt-dlp`, and FFmpeg, featuring a 2-column desktop workspace, sticky mini-player, and an agentic **AI DJ** assistant.
 
 ## Features
 - **Search, Preview, or Paste**:
@@ -27,6 +27,26 @@ A fast, local YouTube-to-MP3 / M4A / WAV web app built with Python, FastAPI, `yt
   - Sticky bottom mini-player with **Prev / Next** and **auto-play next** (works for both Saved Audio and Search Previews).
 - **Power-user Extras**:
   - **Dark Mode** toggle, **Browser Cookies** (`Chrome` / `Edge` / `Firefox` / `Brave`), one-click **Update yt-dlp**, draggable **Send to Sonivex** browser bookmarklet, and **Keyboard Shortcuts** (`/` search, `Space` play/pause, `Shift+←/→` prev/next, `Esc` close).
+
+## Setup on a New PC
+
+### 1. Prerequisites
+- **Python 3.10+** (added to PATH)
+- **Optional (unlocks SponsorBlock):** Full FFmpeg + `ffprobe` (bundled `imageio-ffmpeg` works for everything else, but does not include `ffprobe`):
+  ```powershell
+  winget install --id Gyan.FFmpeg.Essentials -e
+  ```
+
+### 2. Install Python Dependencies
+Double-click `start.bat` (creates `.venv` and installs `requirements.txt` automatically), or run manually:
+```powershell
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+```
+
+### 3. Optional Setup Inside the App
+- **AI DJ:** Open **Settings → AI DJ Assistant** and add a free Gemini API key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (or switch to **Local Ollama**).
+- **Desktop Shortcut:** Run `create_shortcut.bat` once to place a **Sonivex Local** shortcut (with the waveform icon) on your Desktop.
 
 ## Quick Start
 
