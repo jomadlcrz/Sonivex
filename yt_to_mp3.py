@@ -235,6 +235,19 @@ def get_ffmpeg_path() -> str | None:
         return None
 
 
+def has_ffprobe() -> bool:
+    """Return True if ffprobe is available on PATH or beside the located ffmpeg binary."""
+    if shutil.which("ffprobe"):
+        return True
+    ff = get_ffmpeg_path()
+    if ff:
+        parent = Path(ff).parent
+        for name in ("ffprobe.exe", "ffprobe"):
+            if (parent / name).exists():
+                return True
+    return False
+
+
 def get_ytdlp_version() -> str:
     """Return the currently loaded yt-dlp version string."""
     return getattr(yt_dlp.version, "__version__", "unknown")
@@ -577,7 +590,7 @@ def download_mp3(
         extract_pp["preferredquality"] = quality
 
     postprocessors: list[dict[str, Any]] = []
-    if sponsorblock_music:
+    if sponsorblock_music and has_ffprobe():
         postprocessors.append({"key": "SponsorBlock", "categories": ["music_offtopic"]})
         postprocessors.append(
             {"key": "ModifyChapters", "remove_sponsor_segments": ["music_offtopic"]}
@@ -684,6 +697,20 @@ def download_mp3(
             else:
                 entries = [info]
 
+        # Also harvest final postprocessed paths from yt-dlp's requested_downloads
+        for meta in entries:
+            for rd in meta.get("requested_downloads") or []:
+                fp = rd.get("filepath")
+                if fp and str(fp).lower().endswith(f".{fmt}"):
+                    p = Path(fp)
+                    if p.exists() and p not in completed_files:
+                        completed_files.append(p)
+            if not completed_files:
+                title = meta.get("title") or "audio"
+                expected = work_dir / f"{title}{trim_suffix}.{fmt}"
+                if expected.exists() and expected not in completed_files:
+                    completed_files.append(expected)
+
         results: list[dict[str, Any]] = []
         for idx, audio_file in enumerate(completed_files):
             meta = entries[idx] if idx < len(entries) else {}
@@ -718,7 +745,7 @@ def download_mp3(
             results.append(
                 {
                     "filename": final_file.name,
-                    "title": final_file.stem if clean_titles else (meta.get("title") or final_file.stem),
+                    "title": final_file.stem if (clean_titles or dvd_safe_names) else (meta.get("title") or final_file.stem),
                     "uploader": meta.get("uploader") or meta.get("channel") or "",
                     "duration": meta.get("duration") or 0,
                     "bitrate": 0 if fmt == "wav" else int(quality),
@@ -733,28 +760,6 @@ def download_mp3(
 
         if not results and use_archive and archive_path.exists():
             raise AlreadyDownloaded("Already downloaded (in archive).")
-
-        if not results and entries:
-            for meta in entries:
-                title = meta.get("title") or "audio"
-                expected = work_dir / f"{title}{trim_suffix}.{fmt}"
-                if expected.exists() and is_valid_audio_file(expected):
-                    final_file = expected
-                    if use_staging:
-                        final_file = _unique_path(out_path, title, expected.suffix)
-                        _copy_and_verify(expected, final_file)
-                    stat = final_file.stat()
-                    results.append(
-                        {
-                            "filename": final_file.name,
-                            "title": title,
-                            "uploader": meta.get("uploader") or meta.get("channel") or "",
-                            "duration": meta.get("duration") or 0,
-                            "bitrate": 0 if fmt == "wav" else int(quality),
-                            "format": fmt,
-                            "size_bytes": stat.st_size,
-                        }
-                    )
 
         if not results:
             raise RuntimeError(f"No {fmt.upper()} file was generated. The video may be unavailable.")

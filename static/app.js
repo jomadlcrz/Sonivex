@@ -520,7 +520,16 @@
       el.settingsBackupFolder.value = data.backup_dir || "";
       el.settingsCleanTitles.checked = Boolean(data.clean_titles);
       el.settingsDvdSafe.checked = Boolean(data.dvd_safe_names);
-      el.settingsSponsorblock.checked = Boolean(data.sponsorblock_music);
+      const sbAvail = data.sponsorblock_available !== false;
+      el.settingsSponsorblock.checked = sbAvail && Boolean(data.sponsorblock_music);
+      el.settingsSponsorblock.disabled = !sbAvail;
+      const sbChip = el.settingsSponsorblock.closest(".toggle-chip");
+      if (sbChip) {
+        sbChip.classList.toggle("is-disabled", !sbAvail);
+        sbChip.title = sbAvail
+          ? "Automatically skip non-music intros, outros, and talking"
+          : "Requires full FFmpeg + ffprobe installed on system PATH (bundled FFmpeg does not include ffprobe)";
+      }
       el.settingsNormalize.checked = Boolean(data.normalize_audio);
       el.settingsSkipDuplicates.checked = Boolean(data.skip_duplicates);
       el.settingsCookies.value = data.cookies_browser || "";
@@ -810,11 +819,6 @@
       audio_format: selectedFormat,
       embed_metadata: el.optMetadata.checked,
       embed_thumbnail: el.optThumbnail.checked,
-      clean_titles: el.settingsCleanTitles.checked,
-      dvd_safe_names: el.settingsDvdSafe.checked,
-      sponsorblock_music: el.settingsSponsorblock.checked,
-      normalize_audio: el.settingsNormalize.checked,
-      skip_duplicates: el.settingsSkipDuplicates.checked,
       allow_playlist: el.optPlaylist.checked,
       start_time: el.optTrim.checked ? el.trimStart.value.trim() : "",
       end_time: el.optTrim.checked ? el.trimEnd.value.trim() : "",
