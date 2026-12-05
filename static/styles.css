@@ -2122,9 +2122,10 @@ body.has-sticky-player .toast-container {
 @media (max-width: 680px) {
   .header-inner {
     height: auto;
-    padding-top: 10px;
-    padding-bottom: 10px;
+    padding-top: 14px;
+    padding-bottom: 14px;
     flex-wrap: wrap;
+    row-gap: 12px;
   }
 
   .header-tabs {
@@ -2144,37 +2145,47 @@ body.has-sticky-player .toast-container {
     padding: 20px 0 36px;
   }
 
+  .app-shell.has-player {
+    padding-bottom: 118px;
+  }
+
   .settings-toggles-grid,
   .settings-row-split {
     grid-template-columns: 1fr;
   }
 
   .container {
-    padding: 0 14px;
+    padding-left: 14px;
+    padding-right: 14px;
   }
 
   .sticky-player-inner {
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px 8px;
+    padding-top: 12px;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
 
   .sticky-player-meta {
-    flex: 1 1 calc(100% - 48px);
+    flex: 1 1 0;
+    min-width: 0;
   }
 
   .sticky-audio {
-    order: 3;
+    order: 4;
     flex-basis: 100%;
   }
 
   .info-banner,
-  .bookmarklet-box {
+  .bookmarklet-box,
+  .tool-row {
     flex-direction: column;
     align-items: stretch;
   }
 
   .banner-action-btn,
-  .bookmarklet-btn {
+  .bookmarklet-btn,
+  .tool-row .btn {
     width: 100%;
   }
 
