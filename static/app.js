@@ -1288,6 +1288,25 @@
 
   let lastPlayedFileObj = null;
 
+  function stopAndClosePlayer() {
+    el.libraryAudio.pause();
+    el.libraryAudio.removeAttribute("src");
+    el.libraryAudio.load();
+    setStickyPlayerVisible(false);
+    currentlyPlayingFile = null;
+    lastPlayedFileObj = null;
+    trimPreviewEndSec = null;
+    if ("mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = "none";
+      } catch {
+        // Ignore
+      }
+    }
+    updatePlayingRowHighlight();
+  }
+
   function updateMediaSession(file) {
     if (!("mediaSession" in navigator)) return;
     if (file) lastPlayedFileObj = file;
@@ -1316,11 +1335,28 @@
       navigator.mediaSession.setActionHandler("nexttrack", () => {
         playAdjacentTrack(1);
       });
+      navigator.mediaSession.setActionHandler("seekbackward", (details) => {
+        const offset = (details && details.seekOffset) || 10;
+        el.libraryAudio.currentTime = Math.max(0, (el.libraryAudio.currentTime || 0) - offset);
+        syncCustomPlayerUi();
+        syncMediaSessionState();
+      });
+      navigator.mediaSession.setActionHandler("seekforward", (details) => {
+        const offset = (details && details.seekOffset) || 10;
+        const dur = Number.isFinite(el.libraryAudio.duration) ? el.libraryAudio.duration : Infinity;
+        el.libraryAudio.currentTime = Math.min(dur, (el.libraryAudio.currentTime || 0) + offset);
+        syncCustomPlayerUi();
+        syncMediaSessionState();
+      });
       navigator.mediaSession.setActionHandler("seekto", (details) => {
         if (details && typeof details.seekTime === "number" && Number.isFinite(el.libraryAudio.duration)) {
           el.libraryAudio.currentTime = Math.max(0, Math.min(el.libraryAudio.duration, details.seekTime));
           syncCustomPlayerUi();
+          syncMediaSessionState();
         }
+      });
+      navigator.mediaSession.setActionHandler("stop", () => {
+        stopAndClosePlayer();
       });
     } catch {
       // Ignore unsupported Media Session properties
@@ -2229,12 +2265,7 @@
 
   el.openFolderBtn.addEventListener("click", openDownloadsFolder);
 
-  el.libraryPlayerClose.addEventListener("click", () => {
-    el.libraryAudio.pause();
-    setStickyPlayerVisible(false);
-    currentlyPlayingFile = null;
-    updatePlayingRowHighlight();
-  });
+  el.libraryPlayerClose.addEventListener("click", stopAndClosePlayer);
 
   el.playerPrevBtn.addEventListener("click", () => playAdjacentTrack(-1));
   el.playerNextBtn.addEventListener("click", () => playAdjacentTrack(1));
