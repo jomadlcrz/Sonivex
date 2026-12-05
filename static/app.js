@@ -104,7 +104,6 @@
     deleteAllCorruptedBtn: document.getElementById("delete-all-corrupted-btn"),
     downloadZipBtn: document.getElementById("download-zip-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
-    headerOpenFolderBtn: document.getElementById("header-open-folder"),
     libraryPlayerBar: document.getElementById("library-player-bar"),
     libraryPlayerTitle: document.getElementById("library-player-title"),
     libraryPlayerClose: document.getElementById("library-player-close"),
@@ -1874,7 +1873,6 @@
   });
 
   el.openFolderBtn.addEventListener("click", openDownloadsFolder);
-  el.headerOpenFolderBtn.addEventListener("click", openDownloadsFolder);
 
   el.libraryPlayerClose.addEventListener("click", () => {
     el.libraryAudio.pause();
