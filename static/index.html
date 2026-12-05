@@ -584,6 +584,9 @@
             <button type="button" id="player-prev-btn" class="icon-btn" title="Previous track" aria-label="Previous track">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="3" height="14"/><polygon points="20,5 8,12 20,19"/></svg>
             </button>
+            <button type="button" id="player-play-btn" class="player-play-btn" title="Play / Pause" aria-label="Play or pause">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+            </button>
             <button type="button" id="player-next-btn" class="icon-btn" title="Next track" aria-label="Next track">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="4,5 16,12 4,19"/><rect x="17" y="5" width="3" height="14"/></svg>
             </button>
@@ -593,10 +596,29 @@
             <span class="sticky-player-label">Now Playing</span>
             <span id="library-player-title" class="library-player-title"></span>
           </div>
-          <audio id="library-audio" class="inline-audio sticky-audio" controls></audio>
-          <button type="button" id="library-player-close" class="icon-btn" aria-label="Close player">
-            &times;
-          </button>
+          <div class="sticky-player-scrubber">
+            <span id="player-current-time" class="player-time">0:00</span>
+            <input
+              id="player-seek"
+              type="range"
+              class="player-seek"
+              min="0"
+              max="100"
+              step="0.1"
+              value="0"
+              aria-label="Seek audio position"
+            />
+            <span id="player-duration" class="player-time">0:00</span>
+          </div>
+          <div class="sticky-player-right">
+            <button type="button" id="player-mute-btn" class="icon-btn" title="Mute / Unmute" aria-label="Mute or unmute">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            </button>
+            <button type="button" id="library-player-close" class="icon-btn" aria-label="Close player">
+              &times;
+            </button>
+          </div>
+          <audio id="library-audio" class="hidden" preload="metadata"></audio>
         </div>
       </div>
 

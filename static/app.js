@@ -113,7 +113,12 @@
     libraryPlayerTitle: document.getElementById("library-player-title"),
     libraryPlayerClose: document.getElementById("library-player-close"),
     playerPrevBtn: document.getElementById("player-prev-btn"),
+    playerPlayBtn: document.getElementById("player-play-btn"),
     playerNextBtn: document.getElementById("player-next-btn"),
+    playerSeek: document.getElementById("player-seek"),
+    playerCurrentTime: document.getElementById("player-current-time"),
+    playerDuration: document.getElementById("player-duration"),
+    playerMuteBtn: document.getElementById("player-mute-btn"),
     libraryAudio: document.getElementById("library-audio"),
 
     bookmarkletLink: document.getElementById("bookmarklet-link"),
@@ -1325,7 +1330,35 @@
     updatePlayingRowHighlight();
   }
 
+  function syncCustomPlayerUi() {
+    const audio = el.libraryAudio;
+    const isPlaying = !audio.paused && !audio.ended;
+    if (el.playerPlayBtn) {
+      el.playerPlayBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+      el.playerPlayBtn.innerHTML = isPlaying
+        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
+        : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
+    }
+    const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    if (el.playerCurrentTime) el.playerCurrentTime.textContent = formatDuration(cur);
+    if (el.playerDuration) el.playerDuration.textContent = dur > 0 ? formatDuration(dur) : "0:00";
+    if (el.playerSeek) {
+      const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+      el.playerSeek.value = String(pct);
+      el.playerSeek.style.setProperty("--seek-pct", `${pct}%`);
+    }
+    if (el.playerMuteBtn) {
+      const muted = audio.muted || audio.volume === 0;
+      el.playerMuteBtn.setAttribute("aria-label", muted ? "Unmute" : "Mute");
+      el.playerMuteBtn.innerHTML = muted
+        ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>'
+        : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+    }
+  }
+
   function updatePlayingRowHighlight() {
+    syncCustomPlayerUi();
     const isActuallyPlaying = !el.libraryAudio.paused && !el.libraryAudio.ended;
     const syncRow = (row, key) => {
       const isCurrent = key === currentlyPlayingFile;
@@ -1376,7 +1409,7 @@
       if (cancel) cancel.click();
     });
 
-    const titleEl = info.querySelector(".track-title");
+    const titleEl = info.querySelector(".track-title-row") || info.querySelector(".track-title");
     titleEl.classList.add("hidden");
     row.classList.add("is-renaming");
 
@@ -1596,10 +1629,20 @@
       const info = document.createElement("div");
       info.className = "track-info";
 
+      const titleRow = document.createElement("div");
+      titleRow.className = "track-title-row";
+
       const titleEl = document.createElement("div");
       titleEl.className = "track-title";
       titleEl.textContent = file.title;
       titleEl.title = file.filename;
+
+      const eqBars = document.createElement("span");
+      eqBars.className = "eq-bars";
+      eqBars.setAttribute("aria-hidden", "true");
+      eqBars.innerHTML = '<span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span>';
+
+      titleRow.append(titleEl, eqBars);
 
       const metaEl = document.createElement("div");
       metaEl.className = "track-meta";
@@ -1631,7 +1674,7 @@
       metaText.textContent = metaParts.join("  •  ");
       metaEl.append(metaText);
 
-      info.append(titleEl, metaEl);
+      info.append(titleRow, metaEl);
       if (file.cover_url && !file.corrupted) {
         const artWrap = document.createElement("div");
         artWrap.className = "track-art-wrap";
@@ -2009,10 +2052,41 @@
 
   el.playerPrevBtn.addEventListener("click", () => playAdjacentTrack(-1));
   el.playerNextBtn.addEventListener("click", () => playAdjacentTrack(1));
+  if (el.playerPlayBtn) {
+    el.playerPlayBtn.addEventListener("click", () => {
+      if (!currentlyPlayingFile) return;
+      if (el.libraryAudio.paused || el.libraryAudio.ended) {
+        if (el.libraryAudio.ended) el.libraryAudio.currentTime = 0;
+        el.libraryAudio.play().catch(() => {});
+      } else {
+        el.libraryAudio.pause();
+      }
+    });
+  }
+  if (el.playerSeek) {
+    el.playerSeek.addEventListener("input", () => {
+      const dur = el.libraryAudio.duration;
+      const pct = Number(el.playerSeek.value) || 0;
+      el.playerSeek.style.setProperty("--seek-pct", `${pct}%`);
+      if (Number.isFinite(dur) && dur > 0) {
+        el.libraryAudio.currentTime = (pct / 100) * dur;
+        if (el.playerCurrentTime) el.playerCurrentTime.textContent = formatDuration(el.libraryAudio.currentTime);
+      }
+    });
+  }
+  if (el.playerMuteBtn) {
+    el.playerMuteBtn.addEventListener("click", () => {
+      el.libraryAudio.muted = !el.libraryAudio.muted;
+      syncCustomPlayerUi();
+    });
+  }
 
   el.libraryAudio.addEventListener("play", updatePlayingRowHighlight);
   el.libraryAudio.addEventListener("playing", updatePlayingRowHighlight);
   el.libraryAudio.addEventListener("pause", updatePlayingRowHighlight);
+  el.libraryAudio.addEventListener("timeupdate", syncCustomPlayerUi);
+  el.libraryAudio.addEventListener("loadedmetadata", syncCustomPlayerUi);
+  el.libraryAudio.addEventListener("volumechange", syncCustomPlayerUi);
   el.libraryAudio.addEventListener("ended", () => {
     if (currentlyPlayingFile && currentlyPlayingFile.startsWith("stream:")) {
       const idx = lastSearchResults.findIndex((item) => `stream:${item.url}` === currentlyPlayingFile);
