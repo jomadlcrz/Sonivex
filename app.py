@@ -25,7 +25,7 @@ import urllib.request
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -210,6 +210,7 @@ class ConversionJob:
     speed: str = ""
     eta: str = ""
     title: str = ""
+    thumbnail: str = ""
     current_index: int = 1
     total_items: int = 1
     results: list[dict[str, Any]] = field(default_factory=list)
@@ -232,6 +233,7 @@ class ConversionJob:
             "speed": self.speed,
             "eta": self.eta,
             "title": self.title,
+            "thumbnail": self.thumbnail,
             "current_index": self.current_index,
             "total_items": self.total_items,
             "results": self.results,
@@ -288,6 +290,8 @@ def _execute_job(job: ConversionJob) -> None:
                 job.eta = str(update.get("eta") or "")
                 if update.get("title"):
                     job.title = str(update["title"])
+                if update.get("thumbnail"):
+                    job.thumbnail = str(update["thumbnail"])
                 job.current_index = int(update.get("current_index") or 1)
                 job.total_items = int(update.get("total_items") or 1)
                 job.updated_at = time.time()
@@ -317,6 +321,8 @@ def _execute_job(job: ConversionJob) -> None:
             job.results = files
             if files and not job.title:
                 job.title = str(files[0].get("title") or "")
+            if files and not job.thumbnail and files[0].get("thumbnail"):
+                job.thumbnail = str(files[0]["thumbnail"])
             job.stage = "done"
             job.percent = 100.0
             job.speed = ""
@@ -396,8 +402,8 @@ def _iter_audio_files(out_dir: Path) -> list[Path]:
     return found
 
 
-def _read_audio_info(path: Path) -> tuple[float, int]:
-    """Return (duration_seconds, bitrate_kbps) using mutagen for MP3/M4A/WAV."""
+def _read_audio_info(path: Path) -> tuple[float, int, bool]:
+    """Return (duration_seconds, bitrate_kbps, has_cover) using mutagen for MP3/M4A/WAV."""
     try:
         import mutagen  # type: ignore[import-untyped]
 
@@ -406,10 +412,42 @@ def _read_audio_info(path: Path) -> tuple[float, int]:
             duration = float(getattr(audio.info, "length", 0.0) or 0.0)
             bitrate_raw = getattr(audio.info, "bitrate", 0) or 0
             bitrate = int(round(bitrate_raw / 1000)) if bitrate_raw else 0
-            return duration, bitrate
+            has_cover = False
+            tags = getattr(audio, "tags", None)
+            if tags:
+                if hasattr(tags, "getall") and tags.getall("APIC"):
+                    has_cover = True
+                elif "covr" in tags and tags["covr"]:
+                    has_cover = True
+            return duration, bitrate, has_cover
     except Exception:
         pass
-    return 0.0, 0
+    return 0.0, 0, False
+
+
+def _extract_cover_art(path: Path) -> tuple[bytes, str] | None:
+    """Extract embedded cover art bytes and MIME type from an MP3 or M4A file."""
+    ext = path.suffix.lower()
+    try:
+        if ext == ".mp3":
+            from mutagen.id3 import ID3  # type: ignore[import-untyped]
+
+            tags = ID3(str(path))
+            for frame in tags.getall("APIC"):
+                if frame.data:
+                    return bytes(frame.data), (frame.mime or "image/jpeg")
+        elif ext == ".m4a":
+            from mutagen.mp4 import MP4  # type: ignore[import-untyped]
+
+            audio = MP4(str(path))
+            covr = audio.get("covr") or []
+            if covr:
+                raw = bytes(covr[0])
+                mime = "image/png" if raw.startswith(b"\x89PNG") else "image/jpeg"
+                return raw, mime
+    except Exception:
+        pass
+    return None
 
 
 def _installed_ytdlp_version() -> str:
@@ -1104,9 +1142,9 @@ def list_files() -> dict[str, Any]:
         corrupted = not is_valid_audio_file(path)
         if corrupted:
             corrupted_count += 1
-            duration, bitrate = 0.0, 0
+            duration, bitrate, has_cover = 0.0, 0, False
         else:
-            duration, bitrate = _read_audio_info(path)
+            duration, bitrate, has_cover = _read_audio_info(path)
         rel_posix = path.relative_to(out_dir).as_posix()
         folder = path.parent.relative_to(out_dir).as_posix() if path.parent != out_dir else ""
         if folder:
@@ -1125,6 +1163,7 @@ def list_files() -> dict[str, Any]:
                 "modified_at": stat.st_mtime,
                 "duration": round(duration, 1),
                 "bitrate": bitrate,
+                "cover_url": "" if corrupted else f"/api/cover/{encoded_rel}",
                 "url": f"/api/files/{encoded_rel}",
                 "download_url": f"/api/files/{encoded_rel}?download=1",
             }
@@ -1195,6 +1234,63 @@ def delete_all_corrupted() -> dict[str, Any]:
             except OSError:
                 pass
     return {"deleted_count": deleted_count, "freed_bytes": freed_bytes}
+
+
+_cover_fetch_lock = threading.Lock()
+
+
+def _resolve_or_fetch_cover(path: Path) -> tuple[bytes, str] | None:
+    """Return cover art from embedded tags, sidecar .sonivex_covers/, or one-time YouTube lookup."""
+    art = _extract_cover_art(path)
+    if art:
+        return art
+
+    out_dir = _get_output_dir().resolve()
+    covers_dir = out_dir / ".sonivex_covers"
+    cached_jpg = covers_dir / f"{path.stem}.jpg"
+    none_marker = covers_dir / f"{path.stem}.none"
+
+    if cached_jpg.exists() and cached_jpg.stat().st_size > 0:
+        return cached_jpg.read_bytes(), "image/jpeg"
+    if none_marker.exists():
+        return None
+
+    with _cover_fetch_lock:
+        if cached_jpg.exists() and cached_jpg.stat().st_size > 0:
+            return cached_jpg.read_bytes(), "image/jpeg"
+        if none_marker.exists():
+            return None
+        try:
+            covers_dir.mkdir(parents=True, exist_ok=True)
+            with _settings_lock:
+                browser = str(_settings.get("cookies_browser", ""))
+            hits = search_youtube(path.stem, limit=1, cookies_browser=browser)
+            thumb_url = (hits[0].get("thumbnail") or "") if hits else ""
+            if thumb_url:
+                req = urllib.request.Request(thumb_url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = resp.read()
+                if data and len(data) > 512:
+                    cached_jpg.write_bytes(data)
+                    return data, "image/jpeg"
+            none_marker.write_text("", encoding="utf-8")
+        except Exception:
+            pass
+    return None
+
+
+@app.get("/api/cover/{filename:path}")
+def get_file_cover(filename: str) -> Response:
+    path = _resolve_download_file(filename)
+    art = _resolve_or_fetch_cover(path)
+    if not art:
+        raise HTTPException(status_code=404, detail="No cover art available.")
+    data, mime = art
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.api_route("/api/files/{filename:path}", methods=["GET", "HEAD"])

@@ -109,6 +109,7 @@
     downloadZipBtn: document.getElementById("download-zip-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
     libraryPlayerBar: document.getElementById("library-player-bar"),
+    libraryPlayerThumb: document.getElementById("library-player-thumb"),
     libraryPlayerTitle: document.getElementById("library-player-title"),
     libraryPlayerClose: document.getElementById("library-player-close"),
     playerPrevBtn: document.getElementById("player-prev-btn"),
@@ -420,6 +421,7 @@
               filename: previewKey,
               title: `Preview: ${item.title}`,
               url: `/api/stream?url=${encodeURIComponent(item.url)}`,
+              cover_url: item.thumbnail || "",
               isStream: true,
             });
           });
@@ -917,6 +919,16 @@
       const top = document.createElement("div");
       top.className = "job-top";
 
+      if (job.thumbnail) {
+        const jThumb = document.createElement("img");
+        jThumb.className = "job-thumb";
+        jThumb.src = job.thumbnail;
+        jThumb.alt = "";
+        jThumb.loading = "lazy";
+        jThumb.onerror = () => jThumb.remove();
+        top.append(jThumb);
+      }
+
       const info = document.createElement("div");
       info.className = "job-info";
 
@@ -1233,6 +1245,7 @@
         filename: `stream:${next.url}`,
         title: `Preview: ${next.title}`,
         url: `/api/stream?url=${encodeURIComponent(next.url)}`,
+        cover_url: next.thumbnail || "",
         isStream: true,
       });
       return true;
@@ -1287,6 +1300,16 @@
 
     currentlyPlayingFile = file.filename;
     el.libraryPlayerTitle.textContent = file.title;
+    const artUrl = file.cover_url || file.thumbnail || "";
+    if (el.libraryPlayerThumb) {
+      if (artUrl) {
+        el.libraryPlayerThumb.src = artUrl;
+        el.libraryPlayerThumb.classList.remove("hidden");
+      } else {
+        el.libraryPlayerThumb.removeAttribute("src");
+        el.libraryPlayerThumb.classList.add("hidden");
+      }
+    }
     el.libraryAudio.src = file.url;
     el.libraryAudio.currentTime = 0;
     setStickyPlayerVisible(true);
@@ -1575,7 +1598,25 @@
       metaEl.append(metaText);
 
       info.append(titleEl, metaEl);
-      main.append(playBtn, info);
+      if (file.cover_url && !file.corrupted) {
+        const artWrap = document.createElement("div");
+        artWrap.className = "track-art-wrap";
+        const img = document.createElement("img");
+        img.className = "track-cover";
+        img.src = file.cover_url;
+        img.alt = "";
+        img.loading = "lazy";
+        img.onerror = () => {
+          img.remove();
+          playBtn.classList.remove("on-cover");
+          artWrap.replaceWith(playBtn);
+        };
+        playBtn.classList.add("on-cover");
+        artWrap.append(img, playBtn);
+        main.append(artWrap, info);
+      } else {
+        main.append(playBtn, info);
+      }
 
       const actions = document.createElement("div");
       actions.className = "track-actions";
@@ -1947,6 +1988,7 @@
           filename: `stream:${next.url}`,
           title: `Preview: ${next.title}`,
           url: `/api/stream?url=${encodeURIComponent(next.url)}`,
+          cover_url: next.thumbnail || "",
           isStream: true,
         });
         return;

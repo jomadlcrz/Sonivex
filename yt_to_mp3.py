@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import unicodedata
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -491,6 +492,25 @@ def _copy_and_verify(src: Path, dest: Path) -> None:
         )
 
 
+def _save_sidecar_cover(out_dir: Path, stem: str, thumb_url: str) -> None:
+    """Best-effort save of a track's cover thumbnail into hidden .sonivex_covers/ for UI display."""
+    if not thumb_url or not stem:
+        return
+    try:
+        covers_dir = out_dir / ".sonivex_covers"
+        covers_dir.mkdir(parents=True, exist_ok=True)
+        dest = covers_dir / f"{stem}.jpg"
+        if dest.exists() and dest.stat().st_size > 0:
+            return
+        req = urllib.request.Request(thumb_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = resp.read()
+        if data and len(data) > 512:
+            dest.write_bytes(data)
+    except Exception:
+        pass
+
+
 def _unique_path(directory: Path, stem: str, suffix: str) -> Path:
     candidate = directory / f"{stem}{suffix}"
     if not candidate.exists():
@@ -560,6 +580,7 @@ def download_mp3(
     skipped_matches: list[tuple[str, str]] = []
     state: dict[str, Any] = {
         "title": "",
+        "thumbnail": "",
         "current_index": 1,
         "total_items": 1,
     }
@@ -577,6 +598,9 @@ def download_mp3(
         info = d.get("info_dict") or {}
         if info.get("title"):
             state["title"] = str(info["title"])
+        thumb = _pick_thumbnail(info)
+        if thumb:
+            state["thumbnail"] = thumb
         if info.get("playlist_index"):
             state["current_index"] = int(info["playlist_index"])
         if info.get("n_entries"):
@@ -601,6 +625,7 @@ def download_mp3(
                     "speed": f"{_format_bytes(speed)}/s" if speed else "",
                     "eta": _format_eta(eta),
                     "title": state["title"],
+                    "thumbnail": state["thumbnail"],
                     "current_index": state["current_index"],
                     "total_items": state["total_items"],
                 }
@@ -613,6 +638,7 @@ def download_mp3(
                     "speed": "",
                     "eta": "",
                     "title": state["title"],
+                    "thumbnail": state["thumbnail"],
                     "current_index": state["current_index"],
                     "total_items": state["total_items"],
                 }
@@ -637,6 +663,7 @@ def download_mp3(
                     "speed": "",
                     "eta": "",
                     "title": state["title"],
+                    "thumbnail": state["thumbnail"],
                     "current_index": state["current_index"],
                     "total_items": state["total_items"],
                 }
@@ -817,11 +844,15 @@ def download_mp3(
                 )
 
             stat = final_file.stat()
+            thumb_url = _pick_thumbnail(meta) or state.get("thumbnail", "")
+            if thumb_url:
+                _save_sidecar_cover(out_path, final_file.stem, thumb_url)
             results.append(
                 {
                     "filename": final_file.name,
                     "title": final_file.stem if (clean_titles or dvd_safe_names) else (meta.get("title") or final_file.stem),
                     "uploader": meta.get("uploader") or meta.get("channel") or "",
+                    "thumbnail": thumb_url,
                     "duration": meta.get("duration") or 0,
                     "bitrate": 0 if fmt == "wav" else int(quality),
                     "format": fmt,
