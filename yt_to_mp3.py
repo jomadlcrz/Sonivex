@@ -137,6 +137,73 @@ def make_dvd_safe_name(title: str, max_len: int = 64) -> str:
     return normalized or "track"
 
 
+def _clean_artist_name(raw: str, dvd_safe: bool = False) -> str:
+    """Clean YouTube channel suffixes (VEVO, - Topic) and optionally strip emojis/non-ASCII."""
+    name = raw.strip()
+    name = re.sub(r"\s*-\s*Topic\s*$", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"VEVO\s*$", "", name, flags=re.IGNORECASE).strip()
+    if dvd_safe:
+        name = make_dvd_safe_name(name, max_len=48)
+    return name.strip(" -_.")
+
+
+def _sanitize_embedded_tags(
+    audio_path: Path,
+    meta: dict[str, Any],
+    clean_titles: bool,
+    dvd_safe_names: bool,
+) -> None:
+    """Write clean Title and Artist (Contributing artists) tags in ID3v2.3 / MP4 format."""
+    if not (clean_titles or dvd_safe_names):
+        return
+    ext = audio_path.suffix.lower()
+    if ext not in (".mp3", ".m4a"):
+        return
+
+    raw_title = str(meta.get("title") or audio_path.stem)
+    cleaned_title = clean_video_title(raw_title) if clean_titles else raw_title
+    if dvd_safe_names:
+        cleaned_title = make_dvd_safe_name(cleaned_title, max_len=64)
+
+    raw_artist = str(meta.get("artist") or meta.get("uploader") or meta.get("channel") or "")
+    tag_artist = _clean_artist_name(raw_artist, dvd_safe=dvd_safe_names)
+    tag_title = cleaned_title
+
+    # If title follows "Artist - Song", split cleanly into Contributing artists + Title
+    if " - " in cleaned_title:
+        left, right = cleaned_title.split(" - ", 1)
+        left_s, right_s = left.strip(), right.strip()
+        if left_s and right_s and len(left_s) <= 45:
+            tag_artist = _clean_artist_name(left_s, dvd_safe=dvd_safe_names)
+            tag_title = right_s
+
+    try:
+        if ext == ".mp3":
+            from mutagen.easyid3 import EasyID3  # type: ignore[import-untyped]
+            from mutagen.id3 import ID3NoHeaderError  # type: ignore[import-untyped]
+
+            try:
+                tags = EasyID3(str(audio_path))
+            except ID3NoHeaderError:
+                tags = EasyID3()
+            if tag_title:
+                tags["title"] = tag_title
+            if tag_artist:
+                tags["artist"] = tag_artist
+            tags.save(str(audio_path), v2_version=3)
+        elif ext == ".m4a":
+            from mutagen.mp4 import MP4  # type: ignore[import-untyped]
+
+            audio = MP4(str(audio_path))
+            if tag_title:
+                audio["\xa9nam"] = [tag_title]
+            if tag_artist:
+                audio["\xa9ART"] = [tag_artist]
+            audio.save()
+    except Exception:
+        pass
+
+
 def _normalize_title_tokens(title: str) -> tuple[str, set[str], set[str]]:
     """Return (sorted_core_string, core_word_set, variant_word_set) for fuzzy matching."""
     cleaned = clean_video_title(title).lower()
@@ -740,6 +807,14 @@ def download_mp3(
                         f"Saved file on '{out_path}' read back corrupted (all zeros). "
                         "Check your drive health or switch Save Folder in Settings."
                     )
+
+            if embed_metadata and (clean_titles or dvd_safe_names):
+                _sanitize_embedded_tags(
+                    final_file,
+                    meta=meta,
+                    clean_titles=clean_titles,
+                    dvd_safe_names=dvd_safe_names,
+                )
 
             stat = final_file.stat()
             results.append(
