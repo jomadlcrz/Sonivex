@@ -1400,7 +1400,14 @@ body {
   padding-bottom: 10px;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+}
+
+.sticky-player-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .sticky-player-meta {

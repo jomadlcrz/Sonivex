@@ -13,6 +13,7 @@
     settingsFolder: document.getElementById("settings-folder"),
     browseFolderBtn: document.getElementById("browse-folder-btn"),
     settingsCleanTitles: document.getElementById("settings-clean-titles"),
+    settingsDvdSafe: document.getElementById("settings-dvd-safe"),
     settingsSponsorblock: document.getElementById("settings-sponsorblock"),
     settingsNormalize: document.getElementById("settings-normalize"),
     settingsSkipDuplicates: document.getElementById("settings-skip-duplicates"),
@@ -77,6 +78,8 @@
     libraryPlayerBar: document.getElementById("library-player-bar"),
     libraryPlayerTitle: document.getElementById("library-player-title"),
     libraryPlayerClose: document.getElementById("library-player-close"),
+    playerPrevBtn: document.getElementById("player-prev-btn"),
+    playerNextBtn: document.getElementById("player-next-btn"),
     libraryAudio: document.getElementById("library-audio"),
 
     bookmarkletLink: document.getElementById("bookmarklet-link"),
@@ -93,6 +96,9 @@
   let queueInitialized = false;
   let queueEventSource = null;
   let allLibraryFiles = [];
+  let lastSearchResults = [];
+  let diskFreeBytes = 0;
+  let driveLabel = "";
   let corruptedOnlyFilter = false;
   let previewDebounce = null;
   let lastPreviewedUrl = "";
@@ -268,6 +274,7 @@
       if (!res.ok) throw new Error(data.detail || "Search failed.");
 
       const results = data.results || [];
+      lastSearchResults = results;
       el.searchLabel.textContent = `Top results for "${query}"`;
       el.searchList.innerHTML = "";
 
@@ -386,6 +393,7 @@
       el.settingsFolder.value = data.output_dir || "";
       defaultOutputDir = data.default_dir || "";
       el.settingsCleanTitles.checked = Boolean(data.clean_titles);
+      el.settingsDvdSafe.checked = Boolean(data.dvd_safe_names);
       el.settingsSponsorblock.checked = Boolean(data.sponsorblock_music);
       el.settingsNormalize.checked = Boolean(data.normalize_audio);
       el.settingsSkipDuplicates.checked = Boolean(data.skip_duplicates);
@@ -406,6 +414,7 @@
         body: JSON.stringify({
           output_dir: el.settingsFolder.value.trim(),
           clean_titles: el.settingsCleanTitles.checked,
+          dvd_safe_names: el.settingsDvdSafe.checked,
           sponsorblock_music: el.settingsSponsorblock.checked,
           normalize_audio: el.settingsNormalize.checked,
           skip_duplicates: el.settingsSkipDuplicates.checked,
@@ -505,6 +514,7 @@
       embed_metadata: el.optMetadata.checked,
       embed_thumbnail: el.optThumbnail.checked,
       clean_titles: el.settingsCleanTitles.checked,
+      dvd_safe_names: el.settingsDvdSafe.checked,
       sponsorblock_music: el.settingsSponsorblock.checked,
       normalize_audio: el.settingsNormalize.checked,
       skip_duplicates: el.settingsSkipDuplicates.checked,
@@ -718,6 +728,28 @@
           actions.append(playBtn, dlLink);
         }
 
+        if (job.status === "error" || job.status === "cancelled") {
+          const retryBtn = document.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.className = "btn btn-secondary btn-sm";
+          retryBtn.textContent = "Retry";
+          retryBtn.addEventListener("click", () => {
+            retryBtn.disabled = true;
+            retryBtn.textContent = "Retrying...";
+            fetch(`/api/jobs/${encodeURIComponent(job.job_id)}/retry`, { method: "POST" })
+              .then((r) => {
+                if (!r.ok) throw new Error();
+                showToast("Re-queued conversion", "info", 2000);
+              })
+              .catch(() => {
+                retryBtn.disabled = false;
+                retryBtn.textContent = "Retry";
+                showToast("Could not retry job", "error");
+              });
+          });
+          actions.append(retryBtn);
+        }
+
         const dismissBtn = document.createElement("button");
         dismissBtn.type = "button";
         dismissBtn.className = "icon-btn";
@@ -860,6 +892,40 @@
       setError(msg);
       showToast(msg, "error");
     }
+  }
+
+  function getPlayableLibraryFiles() {
+    const query = el.librarySearch.value.trim().toLowerCase();
+    return allLibraryFiles.filter(
+      (f) => !f.corrupted && (!query || f.filename.toLowerCase().includes(query))
+    );
+  }
+
+  function playAdjacentTrack(delta) {
+    if (!currentlyPlayingFile) return false;
+    if (currentlyPlayingFile.startsWith("stream:")) {
+      if (lastSearchResults.length === 0) return false;
+      const idx = lastSearchResults.findIndex((item) => `stream:${item.url}` === currentlyPlayingFile);
+      const nextIdx = idx === -1 ? 0 : (idx + delta + lastSearchResults.length) % lastSearchResults.length;
+      const next = lastSearchResults[nextIdx];
+      playLibraryFile({
+        filename: `stream:${next.url}`,
+        title: `Preview: ${next.title}`,
+        url: `/api/stream?url=${encodeURIComponent(next.url)}`,
+        isStream: true,
+      });
+      return true;
+    }
+    const playable = getPlayableLibraryFiles();
+    if (playable.length === 0) return false;
+    const idx = playable.findIndex((f) => f.filename === currentlyPlayingFile);
+    if (idx === -1) {
+      playLibraryFile(playable[0]);
+      return true;
+    }
+    const nextIdx = (idx + delta + playable.length) % playable.length;
+    playLibraryFile(playable[nextIdx]);
+    return true;
   }
 
   function setStickyPlayerVisible(visible) {
@@ -1060,10 +1126,14 @@
 
     const totalBytes = files.reduce((sum, f) => sum + (f.size_bytes || 0), 0);
     const corruptedNote = totalCorrupted > 0 ? `  •  ${totalCorrupted} corrupted` : "";
+    const freeNote =
+      diskFreeBytes > 0
+        ? `  •  ${formatBytes(diskFreeBytes)} free${driveLabel ? ` on ${driveLabel}` : ""}`
+        : "";
     el.librarySummary.textContent =
       query || corruptedOnlyFilter
-        ? `Showing ${files.length} of ${allLibraryFiles.length} tracks  •  ${formatBytes(totalBytes)}`
-        : `${files.length} ${files.length === 1 ? "track" : "tracks"}${corruptedNote}  •  ${formatBytes(totalBytes)}`;
+        ? `Showing ${files.length} of ${allLibraryFiles.length} tracks  •  ${formatBytes(totalBytes)}${freeNote}`
+        : `${files.length} ${files.length === 1 ? "track" : "tracks"}${corruptedNote}  •  ${formatBytes(totalBytes)}${freeNote}`;
 
     if (files.length === 0) {
       el.libraryList.innerHTML =
@@ -1170,6 +1240,8 @@
       if (!res.ok) throw new Error();
       const data = await res.json();
       allLibraryFiles = data.files || [];
+      diskFreeBytes = data.disk_free_bytes || 0;
+      driveLabel = data.drive_label || "";
       renderLibrary();
     } catch {
       el.librarySummary.textContent = "Could not load saved files";
@@ -1374,9 +1446,39 @@
     updatePlayingRowHighlight();
   });
 
+  el.playerPrevBtn.addEventListener("click", () => playAdjacentTrack(-1));
+  el.playerNextBtn.addEventListener("click", () => playAdjacentTrack(1));
+
   el.libraryAudio.addEventListener("play", updatePlayingRowHighlight);
+  el.libraryAudio.addEventListener("playing", updatePlayingRowHighlight);
   el.libraryAudio.addEventListener("pause", updatePlayingRowHighlight);
-  el.libraryAudio.addEventListener("ended", updatePlayingRowHighlight);
+  el.libraryAudio.addEventListener("ended", () => {
+    if (currentlyPlayingFile && currentlyPlayingFile.startsWith("stream:")) {
+      const idx = lastSearchResults.findIndex((item) => `stream:${item.url}` === currentlyPlayingFile);
+      if (idx !== -1 && idx + 1 < lastSearchResults.length) {
+        const next = lastSearchResults[idx + 1];
+        playLibraryFile({
+          filename: `stream:${next.url}`,
+          title: `Preview: ${next.title}`,
+          url: `/api/stream?url=${encodeURIComponent(next.url)}`,
+          isStream: true,
+        });
+        return;
+      }
+    } else if (currentlyPlayingFile) {
+      const playable = getPlayableLibraryFiles();
+      const idx = playable.findIndex((f) => f.filename === currentlyPlayingFile);
+      if (idx !== -1 && idx + 1 < playable.length) {
+        playLibraryFile(playable[idx + 1]);
+        return;
+      }
+    }
+    updatePlayingRowHighlight();
+  });
+  el.libraryAudio.addEventListener("error", () => {
+    showToast("Audio playback error — file may be missing or unsupported", "error");
+    updatePlayingRowHighlight();
+  });
 
   // Initialize + Handle Bookmarklet (?url=...&auto=1)
   applyTheme(localStorage.getItem("sonivex_theme") || "light");

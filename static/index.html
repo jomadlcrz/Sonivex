@@ -103,6 +103,10 @@
                   <input type="checkbox" id="settings-clean-titles" checked />
                   <span>Clean filenames</span>
                 </label>
+                <label class="toggle-chip" title="Keep filenames plain ASCII (no emojis/special symbols) and under 64 chars for older DVD/car players">
+                  <input type="checkbox" id="settings-dvd-safe" />
+                  <span>DVD-safe filenames</span>
+                </label>
                 <label class="toggle-chip" title="Automatically skip non-music intros, outros, and talking in music videos">
                   <input type="checkbox" id="settings-sponsorblock" />
                   <span>SponsorBlock (music)</span>
@@ -385,6 +389,14 @@
       <!-- Sticky Bottom Mini-Player -->
       <div id="library-player-bar" class="sticky-player hidden" role="region" aria-label="Audio Preview Player">
         <div class="container sticky-player-inner">
+          <div class="sticky-player-nav">
+            <button type="button" id="player-prev-btn" class="icon-btn" title="Previous track" aria-label="Previous track">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="3" height="14"/><polygon points="20,5 8,12 20,19"/></svg>
+            </button>
+            <button type="button" id="player-next-btn" class="icon-btn" title="Next track" aria-label="Next track">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="4,5 16,12 4,19"/><rect x="17" y="5" width="3" height="14"/></svg>
+            </button>
+          </div>
           <div class="sticky-player-meta">
             <span class="sticky-player-label">Now Playing</span>
             <span id="library-player-title" class="library-player-title"></span>

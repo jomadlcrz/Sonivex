@@ -68,6 +68,7 @@ def _load_settings() -> dict[str, Any]:
     defaults: dict[str, Any] = {
         "output_dir": str(DEFAULT_DOWNLOADS_DIR),
         "clean_titles": True,
+        "dvd_safe_names": False,
         "sponsorblock_music": False,
         "normalize_audio": False,
         "skip_duplicates": True,
@@ -80,7 +81,13 @@ def _load_settings() -> dict[str, Any]:
         out = str(data.get("output_dir") or "").strip()
         if out:
             defaults["output_dir"] = out
-        for key in ("clean_titles", "sponsorblock_music", "normalize_audio", "skip_duplicates"):
+        for key in (
+            "clean_titles",
+            "dvd_safe_names",
+            "sponsorblock_music",
+            "normalize_audio",
+            "skip_duplicates",
+        ):
             if key in data:
                 defaults[key] = bool(data[key])
         browser = str(data.get("cookies_browser") or "").strip().lower()
@@ -115,6 +122,7 @@ class ConvertRequest(BaseModel):
     embed_metadata: bool = True
     embed_thumbnail: bool = True
     clean_titles: bool | None = None
+    dvd_safe_names: bool | None = None
     sponsorblock_music: bool | None = None
     normalize_audio: bool | None = None
     skip_duplicates: bool | None = None
@@ -126,6 +134,7 @@ class ConvertRequest(BaseModel):
 class SettingsRequest(BaseModel):
     output_dir: str | None = None
     clean_titles: bool | None = None
+    dvd_safe_names: bool | None = None
     sponsorblock_music: bool | None = None
     normalize_audio: bool | None = None
     skip_duplicates: bool | None = None
@@ -145,6 +154,7 @@ class ConversionJob:
     embed_metadata: bool
     embed_thumbnail: bool
     clean_titles: bool
+    dvd_safe_names: bool
     sponsorblock_music: bool
     normalize_audio: bool
     skip_duplicates: bool
@@ -250,6 +260,7 @@ def _execute_job(job: ConversionJob) -> None:
             embed_metadata=job.embed_metadata,
             embed_thumbnail=job.embed_thumbnail,
             clean_titles=job.clean_titles,
+            dvd_safe_names=job.dvd_safe_names,
             sponsorblock_music=job.sponsorblock_music,
             normalize_audio=job.normalize_audio,
             skip_duplicates=job.skip_duplicates,
@@ -391,6 +402,7 @@ def get_settings() -> dict[str, Any]:
             "output_dir": str(_get_output_dir()),
             "default_dir": str(DEFAULT_DOWNLOADS_DIR),
             "clean_titles": bool(_settings.get("clean_titles", True)),
+            "dvd_safe_names": bool(_settings.get("dvd_safe_names", False)),
             "sponsorblock_music": bool(_settings.get("sponsorblock_music", False)),
             "normalize_audio": bool(_settings.get("normalize_audio", False)),
             "skip_duplicates": bool(_settings.get("skip_duplicates", True)),
@@ -413,7 +425,13 @@ def update_settings(payload: SettingsRequest) -> dict[str, Any]:
                 ) from exc
             _settings["output_dir"] = str(target)
 
-        for key in ("clean_titles", "sponsorblock_music", "normalize_audio", "skip_duplicates"):
+        for key in (
+            "clean_titles",
+            "dvd_safe_names",
+            "sponsorblock_music",
+            "normalize_audio",
+            "skip_duplicates",
+        ):
             val = getattr(payload, key)
             if val is not None:
                 _settings[key] = bool(val)
@@ -676,6 +694,11 @@ def enqueue_conversion(payload: ConvertRequest) -> dict[str, Any]:
             if payload.clean_titles is None
             else bool(payload.clean_titles)
         )
+        dvd_safe_names = (
+            bool(_settings.get("dvd_safe_names", False))
+            if payload.dvd_safe_names is None
+            else bool(payload.dvd_safe_names)
+        )
         sponsorblock_music = (
             bool(_settings.get("sponsorblock_music", False))
             if payload.sponsorblock_music is None
@@ -705,6 +728,7 @@ def enqueue_conversion(payload: ConvertRequest) -> dict[str, Any]:
                 embed_metadata=payload.embed_metadata,
                 embed_thumbnail=payload.embed_thumbnail,
                 clean_titles=clean_titles,
+                dvd_safe_names=dvd_safe_names,
                 sponsorblock_music=sponsorblock_music,
                 normalize_audio=normalize_audio,
                 skip_duplicates=skip_duplicates,
@@ -782,6 +806,44 @@ def cancel_job(job_id: str) -> dict[str, str]:
     return {"status": "cancelling"}
 
 
+@app.post("/api/jobs/{job_id}/retry")
+def retry_job(job_id: str) -> dict[str, Any]:
+    with _jobs_lock:
+        old = _jobs.get(job_id)
+        if not old:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        new_id = uuid.uuid4().hex[:12]
+        new_job = ConversionJob(
+            job_id=new_id,
+            url=old.url,
+            bitrate=old.bitrate,
+            audio_format=old.audio_format,
+            embed_metadata=old.embed_metadata,
+            embed_thumbnail=old.embed_thumbnail,
+            clean_titles=old.clean_titles,
+            dvd_safe_names=old.dvd_safe_names,
+            sponsorblock_music=old.sponsorblock_music,
+            normalize_audio=old.normalize_audio,
+            skip_duplicates=old.skip_duplicates,
+            cookies_browser=old.cookies_browser,
+            allow_playlist=old.allow_playlist,
+            output_dir=str(_get_output_dir()),
+            start_time=old.start_time,
+            end_time=old.end_time,
+            title=old.title,
+        )
+        _jobs[new_id] = new_job
+        _job_order.append(new_id)
+        # Remove the failed/cancelled card once retried
+        if old.status in ("error", "cancelled"):
+            _jobs.pop(job_id, None)
+            if job_id in _job_order:
+                _job_order.remove(job_id)
+        _work_queue.put(new_id)
+        _bump_queue_version()
+        return new_job.snapshot()
+
+
 @app.delete("/api/jobs/{job_id}")
 def remove_job(job_id: str) -> dict[str, str]:
     with _jobs_lock:
@@ -848,10 +910,21 @@ def list_files() -> dict[str, Any]:
                     "download_url": f"/api/files/{quote(path.name)}?download=1",
                 }
             )
+    disk_free_bytes = 0
+    disk_total_bytes = 0
+    try:
+        usage = shutil.disk_usage(out_dir)
+        disk_free_bytes = usage.free
+        disk_total_bytes = usage.total
+    except OSError:
+        pass
     return {
         "files": files,
         "corrupted_count": corrupted_count,
         "downloads_dir": str(out_dir),
+        "drive_label": out_dir.drive or str(out_dir),
+        "disk_free_bytes": disk_free_bytes,
+        "disk_total_bytes": disk_total_bytes,
     }
 
 

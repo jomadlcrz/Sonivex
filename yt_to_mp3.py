@@ -16,6 +16,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -124,6 +125,16 @@ def clean_video_title(title: str) -> str:
     cleaned = _INVALID_FS_CHARS.sub("", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -_.")
     return cleaned or "audio"
+
+
+def make_dvd_safe_name(title: str, max_len: int = 64) -> str:
+    """Convert a filename stem to plain ASCII (no emojis/special symbols) capped for DVD/car players."""
+    normalized = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    normalized = re.sub(r"[^A-Za-z0-9 _\-\(\)&',.!]+", " ", normalized)
+    normalized = re.sub(r"\s{2,}", " ", normalized).strip(" -_.")
+    if len(normalized) > max_len:
+        normalized = normalized[:max_len].rstrip(" -_.")
+    return normalized or "track"
 
 
 def _normalize_title_tokens(title: str) -> tuple[str, set[str], set[str]]:
@@ -420,6 +431,7 @@ def download_mp3(
     embed_metadata: bool = True,
     embed_thumbnail: bool = True,
     clean_titles: bool = False,
+    dvd_safe_names: bool = False,
     sponsorblock_music: bool = False,
     normalize_audio: bool = False,
     skip_duplicates: bool = False,
@@ -674,6 +686,8 @@ def download_mp3(
                 raise RuntimeError(f"Converted file '{audio_file.name}' is empty or corrupted.")
 
             desired_stem = clean_video_title(audio_file.stem) if clean_titles else audio_file.stem
+            if dvd_safe_names:
+                desired_stem = make_dvd_safe_name(desired_stem)
             if not desired_stem:
                 desired_stem = audio_file.stem
 
@@ -682,7 +696,7 @@ def download_mp3(
                 _copy_and_verify(audio_file, final_file)
             else:
                 final_file = audio_file
-                if clean_titles and desired_stem != audio_file.stem:
+                if (clean_titles or dvd_safe_names) and desired_stem != audio_file.stem:
                     target = _unique_path(audio_file.parent, desired_stem, audio_file.suffix)
                     try:
                         audio_file.rename(target)
