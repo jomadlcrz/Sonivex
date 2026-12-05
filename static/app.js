@@ -1480,6 +1480,55 @@
     updatePlayingRowHighlight();
   });
 
+  // Global Keyboard Shortcuts (ignored while typing in inputs/textareas/selects)
+  document.addEventListener("keydown", (event) => {
+    const target = event.target;
+    const isTyping =
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable);
+
+    if (event.key === "Escape") {
+      if (!el.settingsPanel.classList.contains("hidden")) {
+        el.settingsPanel.classList.add("hidden");
+        el.toggleSettingsBtn.classList.remove("is-active");
+      } else if (!el.searchWrap.classList.contains("hidden")) {
+        hideSearchResults();
+      } else if (isTyping) {
+        target.blur();
+      }
+      return;
+    }
+
+    if (isTyping || event.ctrlKey || event.metaKey || event.altKey) return;
+
+    if (event.key === "/") {
+      event.preventDefault();
+      if (el.optBatch.checked) {
+        el.batchInput.focus();
+      } else {
+        el.urlInput.focus();
+        el.urlInput.select();
+      }
+    } else if (event.code === "Space" && currentlyPlayingFile) {
+      event.preventDefault();
+      if (el.libraryAudio.paused || el.libraryAudio.ended) {
+        if (el.libraryAudio.ended) el.libraryAudio.currentTime = 0;
+        el.libraryAudio.play().catch(() => {});
+      } else {
+        el.libraryAudio.pause();
+      }
+    } else if (event.shiftKey && event.key === "ArrowLeft" && currentlyPlayingFile) {
+      event.preventDefault();
+      playAdjacentTrack(-1);
+    } else if (event.shiftKey && event.key === "ArrowRight" && currentlyPlayingFile) {
+      event.preventDefault();
+      playAdjacentTrack(1);
+    }
+  });
+
   // Initialize + Handle Bookmarklet (?url=...&auto=1)
   applyTheme(localStorage.getItem("sonivex_theme") || "light");
   applyFormat(selectedFormat);
