@@ -160,6 +160,16 @@
   border-color: #3f3f46;
 }
 
+[data-theme="dark"] .ai-turn-user {
+  background-color: #2e2e36;
+  border: 1px solid #454552;
+  color: #f4f4f5;
+}
+
+[data-theme="dark"] .toggle-chip input {
+  accent-color: #d63a3a;
+}
+
 *,
 *::before,
 *::after {
