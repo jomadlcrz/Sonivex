@@ -117,6 +117,8 @@
     libraryAudio: document.getElementById("library-audio"),
 
     bookmarkletLink: document.getElementById("bookmarklet-link"),
+    shortcutsModal: document.getElementById("shortcuts-modal"),
+    shortcutsModalClose: document.getElementById("shortcuts-modal-close"),
     toastContainer: document.getElementById("toast-container"),
   };
 
@@ -2040,8 +2042,35 @@
     updatePlayingRowHighlight();
   });
 
+  function toggleShortcutsModal(force) {
+    if (!el.shortcutsModal) return;
+    const isHidden = el.shortcutsModal.classList.contains("hidden");
+    const shouldShow = typeof force === "boolean" ? force : isHidden;
+    el.shortcutsModal.classList.toggle("hidden", !shouldShow);
+    document.body.classList.toggle("modal-open", shouldShow);
+    if (shouldShow) {
+      el.shortcutsModal.scrollTop = 0;
+    }
+  }
+
+  if (el.shortcutsModalClose) {
+    el.shortcutsModalClose.addEventListener("click", () => toggleShortcutsModal(false));
+  }
+  if (el.shortcutsModal) {
+    el.shortcutsModal.addEventListener("click", (e) => {
+      if (e.target === el.shortcutsModal) toggleShortcutsModal(false);
+    });
+  }
+
   // Global Keyboard Shortcuts (ignored while typing in inputs/textareas/selects)
   document.addEventListener("keydown", (event) => {
+    // Ctrl + / (or Cmd + /) toggles Keyboard Shortcuts modal anywhere (like Spotify)
+    if ((event.ctrlKey || event.metaKey) && event.key === "/") {
+      event.preventDefault();
+      toggleShortcutsModal();
+      return;
+    }
+
     const target = event.target;
     const isTyping =
       target &&
@@ -2051,7 +2080,9 @@
         target.isContentEditable);
 
     if (event.key === "Escape") {
-      if (!el.viewSettings.classList.contains("hidden")) {
+      if (el.shortcutsModal && !el.shortcutsModal.classList.contains("hidden")) {
+        toggleShortcutsModal(false);
+      } else if (!el.viewSettings.classList.contains("hidden")) {
         switchTab("convert");
       } else if (!el.searchWrap.classList.contains("hidden")) {
         hideSearchResults();
@@ -2063,7 +2094,10 @@
 
     if (isTyping || event.ctrlKey || event.metaKey || event.altKey) return;
 
-    if (event.key === "/") {
+    if (event.key === "?") {
+      event.preventDefault();
+      toggleShortcutsModal();
+    } else if (event.key === "/") {
       event.preventDefault();
       switchTab("convert");
       if (el.optBatch.checked) {

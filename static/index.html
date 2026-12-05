@@ -603,9 +603,71 @@
       <footer class="site-footer">
         <div class="container footer-inner">
           <p class="footer-copy">Sonivex Local &mdash; Python, yt-dlp &amp; FFmpeg</p>
-          <p class="footer-note">Shortcuts: / search &middot; Space play/pause &middot; Shift+&larr;/&rarr; prev/next &middot; Esc close</p>
+          <p class="footer-note">Only download audio you have rights or permission to save offline.</p>
         </div>
       </footer>
+    </div>
+
+    <!-- Spotify-style Keyboard Shortcuts Modal (Ctrl + / or ?) -->
+    <div id="shortcuts-modal" class="shortcuts-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
+      <div class="shortcuts-modal-card">
+        <div class="shortcuts-modal-header">
+          <div>
+            <h2 id="shortcuts-modal-title" class="shortcuts-modal-title">Keyboard Shortcuts</h2>
+            <p class="shortcuts-modal-sub">
+              Press <kbd>Ctrl</kbd> <kbd>/</kbd> or <kbd>?</kbd> to toggle this modal.
+            </p>
+          </div>
+          <button type="button" id="shortcuts-modal-close" class="icon-btn" aria-label="Close keyboard shortcuts">
+            &times;
+          </button>
+        </div>
+        <div class="shortcuts-modal-body">
+          <div class="shortcuts-group">
+            <h3 class="shortcuts-group-title">Basic</h3>
+            <div class="shortcuts-modal-row">
+              <span>Focus search / URL input</span>
+              <span class="shortcut-keys"><kbd>/</kbd></span>
+            </div>
+            <div class="shortcuts-modal-row">
+              <span>Close search, modal, or settings</span>
+              <span class="shortcut-keys"><kbd>Esc</kbd></span>
+            </div>
+            <div class="shortcuts-modal-row">
+              <span>Toggle keyboard shortcuts</span>
+              <span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>/</kbd></span>
+            </div>
+          </div>
+
+          <div class="shortcuts-group">
+            <h3 class="shortcuts-group-title">Playback</h3>
+            <div class="shortcuts-modal-row">
+              <span>Play / Pause active track</span>
+              <span class="shortcut-keys"><kbd>Space</kbd></span>
+            </div>
+            <div class="shortcuts-modal-row">
+              <span>Previous track</span>
+              <span class="shortcut-keys"><kbd>Shift</kbd><kbd>&larr;</kbd></span>
+            </div>
+            <div class="shortcuts-modal-row">
+              <span>Next track</span>
+              <span class="shortcut-keys"><kbd>Shift</kbd><kbd>&rarr;</kbd></span>
+            </div>
+          </div>
+
+          <div class="shortcuts-group">
+            <h3 class="shortcuts-group-title">Converter &amp; Library</h3>
+            <div class="shortcuts-modal-row">
+              <span>Submit batch URLs</span>
+              <span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>
+            </div>
+            <div class="shortcuts-modal-row">
+              <span>Save inline rename</span>
+              <span class="shortcut-keys"><kbd>Enter</kbd></span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Live Toast Notifications -->
