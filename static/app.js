@@ -69,6 +69,8 @@
     librarySearchWrap: document.getElementById("library-search-wrap"),
     librarySearch: document.getElementById("library-search"),
     filterCorruptedBtn: document.getElementById("filter-corrupted-btn"),
+    corruptedActionsBar: document.getElementById("corrupted-actions-bar"),
+    deleteAllCorruptedBtn: document.getElementById("delete-all-corrupted-btn"),
     downloadZipBtn: document.getElementById("download-zip-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
     headerOpenFolderBtn: document.getElementById("header-open-folder"),
@@ -1009,6 +1011,9 @@
       ? `Showing Corrupted (${totalCorrupted})`
       : `Corrupted (${totalCorrupted})`;
 
+    el.corruptedActionsBar.classList.toggle("hidden", !(corruptedOnlyFilter && totalCorrupted > 0));
+    el.deleteAllCorruptedBtn.textContent = `Delete All Corrupted (${totalCorrupted})`;
+
     let files = allLibraryFiles;
     if (corruptedOnlyFilter) {
       files = files.filter((f) => f.corrupted);
@@ -1158,6 +1163,34 @@
   el.filterCorruptedBtn.addEventListener("click", () => {
     corruptedOnlyFilter = !corruptedOnlyFilter;
     renderLibrary();
+  });
+
+  el.deleteAllCorruptedBtn.addEventListener("click", async () => {
+    const count = allLibraryFiles.filter((f) => f.corrupted).length;
+    if (count === 0) return;
+    const confirmed = window.confirm(
+      `Delete all ${count} corrupted audio files from your save folder?\n\nValid audio files will NOT be touched.`
+    );
+    if (!confirmed) return;
+
+    el.deleteAllCorruptedBtn.disabled = true;
+    el.deleteAllCorruptedBtn.textContent = "Deleting...";
+    try {
+      const res = await fetch("/api/files/delete-corrupted", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not delete corrupted files.");
+      corruptedOnlyFilter = false;
+      showToast(
+        `Deleted ${data.deleted_count} corrupted files (${formatBytes(data.freed_bytes)} freed)`,
+        "success",
+        4500
+      );
+      loadLibrary();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Delete failed", "error");
+    } finally {
+      el.deleteAllCorruptedBtn.disabled = false;
+    }
   });
 
   el.toggleSettingsBtn.addEventListener("click", () => {

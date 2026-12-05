@@ -840,6 +840,26 @@ def delete_file(filename: str) -> dict[str, str]:
     return {"deleted": filename}
 
 
+@app.post("/api/files/delete-corrupted")
+def delete_all_corrupted() -> dict[str, Any]:
+    out_dir = _get_output_dir()
+    deleted_count = 0
+    freed_bytes = 0
+    if out_dir.exists():
+        for path in list(out_dir.iterdir()):
+            if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+                continue
+            if not is_valid_audio_file(path):
+                size = path.stat().st_size
+                try:
+                    path.unlink()
+                    deleted_count += 1
+                    freed_bytes += size
+                except OSError:
+                    pass
+    return {"deleted_count": deleted_count, "freed_bytes": freed_bytes}
+
+
 @app.post("/api/open-folder")
 def open_downloads_folder() -> dict[str, str]:
     target = str(_get_output_dir())
