@@ -104,6 +104,11 @@
   background-color: #2c2c33;
 }
 
+[data-theme="dark"] .paste-btn:hover {
+  background-color: #3a3a44;
+  color: #f4f4f5;
+}
+
 [data-theme="dark"] .segmented,
 [data-theme="dark"] .paste-btn,
 [data-theme="dark"] .fmt-pill,
