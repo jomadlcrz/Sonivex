@@ -1053,7 +1053,12 @@
           playBtn.innerHTML =
             '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
           playBtn.addEventListener("click", () =>
-            playLibraryFile({ filename: item.filename, title: item.title, url: fileUrl })
+            playLibraryFile({
+              filename: item.filename,
+              title: item.title,
+              url: fileUrl,
+              cover_url: job.thumbnail || item.thumbnail || `/api/cover/${encodeRelPath(item.filename)}`,
+            })
           );
 
           const dlLink = document.createElement("a");
