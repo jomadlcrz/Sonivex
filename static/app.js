@@ -23,6 +23,8 @@
     themeIconSun: document.getElementById("theme-icon-sun"),
     settingsFolder: document.getElementById("settings-folder"),
     browseFolderBtn: document.getElementById("browse-folder-btn"),
+    settingsBackupFolder: document.getElementById("settings-backup-folder"),
+    browseBackupBtn: document.getElementById("browse-backup-btn"),
     settingsCleanTitles: document.getElementById("settings-clean-titles"),
     settingsDvdSafe: document.getElementById("settings-dvd-safe"),
     settingsSponsorblock: document.getElementById("settings-sponsorblock"),
@@ -515,6 +517,7 @@
       const data = await res.json();
       el.settingsFolder.value = data.output_dir || "";
       defaultOutputDir = data.default_dir || "";
+      el.settingsBackupFolder.value = data.backup_dir || "";
       el.settingsCleanTitles.checked = Boolean(data.clean_titles);
       el.settingsDvdSafe.checked = Boolean(data.dvd_safe_names);
       el.settingsSponsorblock.checked = Boolean(data.sponsorblock_music);
@@ -540,6 +543,7 @@
     try {
       const payload = {
         output_dir: el.settingsFolder.value.trim(),
+        backup_dir: el.settingsBackupFolder.value.trim(),
         clean_titles: el.settingsCleanTitles.checked,
         dvd_safe_names: el.settingsDvdSafe.checked,
         sponsorblock_music: el.settingsSponsorblock.checked,
@@ -561,6 +565,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "Could not save settings.");
       el.settingsFolder.value = data.output_dir || "";
+      el.settingsBackupFolder.value = data.backup_dir || "";
       el.settingsAiKey.value = "";
       el.settingsAiKeyStatus.textContent = data.ai_has_key ? "(saved)" : "(not set)";
       const count = data.archive_count || 0;
@@ -1747,17 +1752,43 @@
     }
   });
 
+  el.browseBackupBtn.addEventListener("click", async () => {
+    el.browseBackupBtn.disabled = true;
+    el.browseBackupBtn.textContent = "Opening...";
+    try {
+      const res = await fetch("/api/pick-folder?target=backup", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not open folder picker");
+      if (data.output_dir) {
+        el.settingsBackupFolder.value = data.output_dir;
+        showToast("Backup folder selected — click Save Settings to apply", "info", 3000);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not open folder picker", "error", 4000);
+    } finally {
+      el.browseBackupBtn.disabled = false;
+      el.browseBackupBtn.textContent = "Browse";
+    }
+  });
+
   el.backupLibraryBtn.addEventListener("click", async () => {
     const orig = el.backupLibraryBtn.textContent;
     el.backupLibraryBtn.disabled = true;
     el.backupLibraryBtn.textContent = "Backing up...";
     try {
+      if (el.settingsBackupFolder.value.trim()) {
+        await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ backup_dir: el.settingsBackupFolder.value.trim() }),
+        });
+      }
       const res = await fetch("/api/backup", { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "Backup failed.");
       if (data.copied_count > 0) {
         showToast(
-          `Backed up ${data.copied_count} new ${data.copied_count === 1 ? "track" : "tracks"} (${formatBytes(data.copied_bytes)}) to Music\\Sonivex Backup`,
+          `Backed up ${data.copied_count} new ${data.copied_count === 1 ? "track" : "tracks"} (${formatBytes(data.copied_bytes)}) to ${data.backup_dir}`,
           "success",
           5000
         );

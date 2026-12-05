@@ -51,6 +51,7 @@ from yt_to_mp3 import (
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 DEFAULT_DOWNLOADS_DIR = BASE_DIR / "downloads"
+DEFAULT_BACKUP_DIR = Path.home() / "Music" / "Sonivex Backup"
 SETTINGS_FILE = BASE_DIR / "settings.json"
 DEFAULT_DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -68,6 +69,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 def _load_settings() -> dict[str, Any]:
     defaults: dict[str, Any] = {
         "output_dir": str(DEFAULT_DOWNLOADS_DIR),
+        "backup_dir": str(DEFAULT_BACKUP_DIR),
         "clean_titles": True,
         "dvd_safe_names": False,
         "sponsorblock_music": False,
@@ -86,6 +88,9 @@ def _load_settings() -> dict[str, Any]:
         out = str(data.get("output_dir") or "").strip()
         if out:
             defaults["output_dir"] = out
+        bkp = str(data.get("backup_dir") or "").strip()
+        if bkp:
+            defaults["backup_dir"] = bkp
         for key in (
             "clean_titles",
             "dvd_safe_names",
@@ -128,6 +133,12 @@ def _get_output_dir() -> Path:
     return path
 
 
+def _get_backup_dir() -> Path:
+    with _settings_lock:
+        raw = str(_settings.get("backup_dir") or DEFAULT_BACKUP_DIR)
+    return Path(raw).expanduser().resolve()
+
+
 class ConvertRequest(BaseModel):
     url: str | None = None
     urls: list[str] = Field(default_factory=list)
@@ -147,6 +158,7 @@ class ConvertRequest(BaseModel):
 
 class SettingsRequest(BaseModel):
     output_dir: str | None = None
+    backup_dir: str | None = None
     clean_titles: bool | None = None
     dvd_safe_names: bool | None = None
     sponsorblock_music: bool | None = None
@@ -455,6 +467,8 @@ def get_settings() -> dict[str, Any]:
         return {
             "output_dir": str(_get_output_dir()),
             "default_dir": str(DEFAULT_DOWNLOADS_DIR),
+            "backup_dir": str(_get_backup_dir()),
+            "default_backup_dir": str(DEFAULT_BACKUP_DIR),
             "clean_titles": bool(_settings.get("clean_titles", True)),
             "dvd_safe_names": bool(_settings.get("dvd_safe_names", False)),
             "sponsorblock_music": bool(_settings.get("sponsorblock_music", False)),
@@ -482,6 +496,17 @@ def update_settings(payload: SettingsRequest) -> dict[str, Any]:
                     status_code=400, detail=f"Cannot use folder '{raw}': {exc}"
                 ) from exc
             _settings["output_dir"] = str(target)
+
+        if payload.backup_dir is not None:
+            raw_b = payload.backup_dir.strip()
+            b_target = DEFAULT_BACKUP_DIR if not raw_b else Path(raw_b).expanduser().resolve()
+            try:
+                b_target.mkdir(parents=True, exist_ok=True)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"Cannot use backup folder '{raw_b}': {exc}"
+                ) from exc
+            _settings["backup_dir"] = str(b_target)
 
         for key in (
             "clean_titles",
@@ -592,11 +617,11 @@ def clear_archive() -> dict[str, int]:
 
 @app.post("/api/backup")
 def backup_library_to_c() -> dict[str, Any]:
-    """Copy all valid new/changed audio files (including subfolders) to C:\\Users\\...\\Music\\Sonivex Backup."""
+    """Copy all valid new/changed audio files (including subfolders) to the configured backup folder."""
     out_dir = _get_output_dir().resolve()
-    backup_dir = (Path.home() / "Music" / "Sonivex Backup").resolve()
+    backup_dir = _get_backup_dir().resolve()
     if out_dir == backup_dir:
-        raise HTTPException(status_code=400, detail="Save folder is already the backup folder.")
+        raise HTTPException(status_code=400, detail="Save folder and backup folder cannot be the same.")
 
     backup_dir.mkdir(parents=True, exist_ok=True)
     copied_count = 0
@@ -636,9 +661,14 @@ def shutdown_server() -> dict[str, str]:
 
 
 @app.post("/api/pick-folder")
-def pick_folder() -> dict[str, str]:
+def pick_folder(target: str = Query(default="output")) -> dict[str, str]:
     """Open a native OS folder picker dialog and return the chosen directory."""
-    initial = str(_get_output_dir())
+    initial = str(_get_backup_dir()) if target == "backup" else str(_get_output_dir())
+    dialog_title = (
+        "Choose Backup Folder for Sonivex Local"
+        if target == "backup"
+        else "Choose Save Folder for Sonivex Local"
+    )
     try:
         if sys.platform == "win32":
             escaped = initial.replace("'", "''")
@@ -648,7 +678,7 @@ def pick_folder() -> dict[str, str]:
                 "$owner.TopMost = $true; "
                 "$owner.StartPosition = 'CenterScreen'; "
                 "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                "$dlg.Description = 'Choose Save Folder for Sonivex Local'; "
+                f"$dlg.Description = '{dialog_title}'; "
                 "$dlg.ShowNewFolderButton = $true; "
                 f"if (Test-Path -LiteralPath '{escaped}') {{ $dlg.SelectedPath = '{escaped}' }}; "
                 "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { "
