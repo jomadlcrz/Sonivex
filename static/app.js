@@ -1,0 +1,1289 @@
+(() => {
+  const el = {
+    banner: document.getElementById("status-banner"),
+    bannerText: document.getElementById("status-banner-text"),
+    updateYtdlpBtn: document.getElementById("update-ytdlp-btn"),
+
+    toggleSettingsBtn: document.getElementById("toggle-settings-btn"),
+    themeToggleBtn: document.getElementById("theme-toggle-btn"),
+    themeIconMoon: document.getElementById("theme-icon-moon"),
+    themeIconSun: document.getElementById("theme-icon-sun"),
+    settingsPanel: document.getElementById("settings-panel"),
+    closeSettingsBtn: document.getElementById("close-settings-btn"),
+    settingsFolder: document.getElementById("settings-folder"),
+    browseFolderBtn: document.getElementById("browse-folder-btn"),
+    settingsCleanTitles: document.getElementById("settings-clean-titles"),
+    settingsSponsorblock: document.getElementById("settings-sponsorblock"),
+    settingsNormalize: document.getElementById("settings-normalize"),
+    settingsSkipDuplicates: document.getElementById("settings-skip-duplicates"),
+    settingsCookies: document.getElementById("settings-cookies"),
+    settingsArchiveCount: document.getElementById("settings-archive-count"),
+    clearArchiveBtn: document.getElementById("clear-archive-btn"),
+    shutdownServerBtn: document.getElementById("shutdown-server-btn"),
+    resetFolderBtn: document.getElementById("reset-folder-btn"),
+    saveSettingsBtn: document.getElementById("save-settings-btn"),
+
+    form: document.getElementById("convert-form"),
+    singleRow: document.getElementById("single-input-row"),
+    batchRow: document.getElementById("batch-input-row"),
+    urlInput: document.getElementById("youtube-url"),
+    batchInput: document.getElementById("batch-urls"),
+    batchCount: document.getElementById("batch-count"),
+    pasteBtn: document.getElementById("paste-btn"),
+    convertBtn: document.getElementById("convert-btn"),
+    batchConvertBtn: document.getElementById("batch-convert-btn"),
+
+    previewCard: document.getElementById("preview-card"),
+    previewThumb: document.getElementById("preview-thumb"),
+    previewTitle: document.getElementById("preview-title"),
+    previewMeta: document.getElementById("preview-meta"),
+    previewClose: document.getElementById("preview-close"),
+
+    searchWrap: document.getElementById("search-results-wrap"),
+    searchLabel: document.getElementById("search-results-label"),
+    searchList: document.getElementById("search-results-list"),
+    searchCloseBtn: document.getElementById("search-close-btn"),
+
+    formatSelector: document.getElementById("format-selector"),
+    bitrateGroup: document.getElementById("bitrate-group"),
+    bitrateSelector: document.getElementById("bitrate-selector"),
+    optBatch: document.getElementById("opt-batch"),
+    optPlaylist: document.getElementById("opt-playlist"),
+    optTrim: document.getElementById("opt-trim"),
+    chipThumbnail: document.getElementById("chip-thumbnail"),
+    optThumbnail: document.getElementById("opt-thumbnail"),
+    optMetadata: document.getElementById("opt-metadata"),
+    trimRow: document.getElementById("trim-row"),
+    trimStart: document.getElementById("trim-start"),
+    trimEnd: document.getElementById("trim-end"),
+    trimClearBtn: document.getElementById("trim-clear-btn"),
+    formError: document.getElementById("form-error"),
+
+    queueSection: document.getElementById("queue-section"),
+    queueSummary: document.getElementById("queue-summary"),
+    queueList: document.getElementById("queue-list"),
+    clearQueueBtn: document.getElementById("clear-queue-btn"),
+
+    libraryList: document.getElementById("library-list"),
+    librarySummary: document.getElementById("library-summary"),
+    librarySearchWrap: document.getElementById("library-search-wrap"),
+    librarySearch: document.getElementById("library-search"),
+    downloadZipBtn: document.getElementById("download-zip-btn"),
+    openFolderBtn: document.getElementById("open-folder-btn"),
+    headerOpenFolderBtn: document.getElementById("header-open-folder"),
+    libraryPlayerBar: document.getElementById("library-player-bar"),
+    libraryPlayerTitle: document.getElementById("library-player-title"),
+    libraryPlayerClose: document.getElementById("library-player-close"),
+    libraryAudio: document.getElementById("library-audio"),
+
+    bookmarkletLink: document.getElementById("bookmarklet-link"),
+    toastContainer: document.getElementById("toast-container"),
+  };
+
+  const DEFAULT_TITLE = "Sonivex — Local YouTube to Audio";
+  let engineReady = false;
+  let selectedBitrate = localStorage.getItem("sonivex_bitrate") || "320";
+  let selectedFormat = localStorage.getItem("sonivex_format") || "mp3";
+  let currentlyPlayingFile = null;
+  let knownCompletedIds = new Set();
+  let knownErrorIds = new Set();
+  let queueInitialized = false;
+  let queueEventSource = null;
+  let allLibraryFiles = [];
+  let previewDebounce = null;
+  let lastPreviewedUrl = "";
+  let defaultOutputDir = "";
+
+  if (localStorage.getItem("sonivex_thumbnail") === "0") el.optThumbnail.checked = false;
+  if (localStorage.getItem("sonivex_metadata") === "0") el.optMetadata.checked = false;
+
+  // Build live bookmarklet matching current host/port
+  const origin = window.location.origin;
+  el.bookmarkletLink.href = `javascript:(()=>{window.open('${origin}/?auto=1&url='+encodeURIComponent(location.href),'_blank')})();`;
+  el.bookmarkletLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    showToast("Drag this button up to your browser's bookmarks bar", "info", 3500);
+  });
+
+  function showToast(message, type = "info", duration = 3200) {
+    const toast = document.createElement("div");
+    toast.className = `toast is-${type}`;
+    const text = document.createElement("span");
+    text.className = "toast-text";
+    text.textContent = message;
+    toast.append(text);
+    el.toastContainer.append(toast);
+
+    requestAnimationFrame(() => toast.classList.add("is-visible"));
+
+    setTimeout(() => {
+      toast.classList.remove("is-visible");
+      setTimeout(() => toast.remove(), 220);
+    }, duration);
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes || bytes <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB"];
+    let val = bytes;
+    let i = 0;
+    while (val >= 1024 && i < units.length - 1) {
+      val /= 1024;
+      i += 1;
+    }
+    return i === 0 ? `${Math.round(val)} ${units[i]}` : `${val.toFixed(1)} ${units[i]}`;
+  }
+
+  function formatDuration(seconds) {
+    if (!seconds || seconds <= 0) return "";
+    const total = Math.round(seconds);
+    const hrs = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function isYouTubeUrl(value) {
+    try {
+      const parsed = new URL(value.trim());
+      const host = parsed.hostname.toLowerCase();
+      return (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        (host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com"))
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function setError(message) {
+    if (!message) {
+      el.formError.textContent = "";
+      el.formError.classList.add("hidden");
+      return;
+    }
+    el.formError.textContent = message;
+    el.formError.classList.remove("hidden");
+  }
+
+  function applyFormat(fmt) {
+    selectedFormat = fmt;
+    localStorage.setItem("sonivex_format", fmt);
+    el.formatSelector.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.format === fmt);
+    });
+    const isWav = fmt === "wav";
+    el.bitrateGroup.classList.toggle("is-disabled", isWav);
+    el.chipThumbnail.classList.toggle("is-disabled", isWav);
+  }
+
+  function applyBitrate(bitrate) {
+    selectedBitrate = bitrate;
+    localStorage.setItem("sonivex_bitrate", bitrate);
+    el.bitrateSelector.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.bitrate === bitrate);
+    });
+  }
+
+  function updatePrimaryButtonLabel() {
+    const val = el.urlInput.value.trim();
+    if (!val || isYouTubeUrl(val)) {
+      el.convertBtn.textContent = "Convert";
+    } else {
+      el.convertBtn.textContent = "Search";
+    }
+  }
+
+  function updateBatchCount() {
+    const lines = el.batchInput.value
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    el.batchCount.textContent = `${lines.length} ${lines.length === 1 ? "link" : "links"}`;
+  }
+
+  function hidePreview() {
+    el.previewCard.classList.add("hidden");
+    lastPreviewedUrl = "";
+  }
+
+  function hideSearchResults() {
+    el.searchWrap.classList.add("hidden");
+    el.searchList.innerHTML = "";
+  }
+
+  async function fetchPreview(url) {
+    if (!isYouTubeUrl(url) || url === lastPreviewedUrl) return;
+    lastPreviewedUrl = url;
+    try {
+      const res = await fetch(`/api/preview?url=${encodeURIComponent(url)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (el.urlInput.value.trim() !== url) return;
+
+      el.previewThumb.src = data.thumbnail || "";
+      el.previewTitle.textContent = data.title || "YouTube Video";
+      const metaParts = [];
+      if (data.channel) metaParts.push(data.channel);
+      if (data.is_playlist) {
+        metaParts.push(`Playlist · ${data.playlist_count} videos`);
+      } else if (data.duration) {
+        metaParts.push(formatDuration(data.duration));
+      }
+      el.previewMeta.textContent = metaParts.join("  •  ");
+      el.previewCard.classList.remove("hidden");
+    } catch {
+      // Ignore transient preview errors
+    }
+  }
+
+  function schedulePreviewCheck() {
+    updatePrimaryButtonLabel();
+    const val = el.urlInput.value.trim();
+    clearTimeout(previewDebounce);
+    if (!isYouTubeUrl(val)) {
+      hidePreview();
+      return;
+    }
+    hideSearchResults();
+    previewDebounce = setTimeout(() => fetchPreview(val), 350);
+  }
+
+  async function runSearch(query) {
+    setError("");
+    hidePreview();
+    el.convertBtn.disabled = true;
+    el.convertBtn.textContent = "Searching...";
+
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}&limit=5`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Search failed.");
+
+      const results = data.results || [];
+      el.searchLabel.textContent = `Top results for "${query}"`;
+      el.searchList.innerHTML = "";
+
+      if (results.length === 0) {
+        el.searchList.innerHTML =
+          '<div class="search-item"><div class="search-meta">No YouTube videos found.</div></div>';
+      } else {
+        results.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "search-item";
+
+          const thumb = document.createElement("img");
+          thumb.className = "search-thumb";
+          thumb.src = item.thumbnail || "";
+          thumb.alt = "";
+
+          const info = document.createElement("div");
+          info.className = "search-info";
+
+          const title = document.createElement("div");
+          title.className = "search-title";
+          title.textContent = item.title;
+          title.title = item.title;
+
+          const meta = document.createElement("div");
+          meta.className = "search-meta";
+          const parts = [];
+          if (item.channel) parts.push(item.channel);
+          if (item.duration) parts.push(formatDuration(item.duration));
+          meta.textContent = parts.join("  •  ");
+
+          info.append(title, meta);
+
+          const actions = document.createElement("div");
+          actions.className = "search-actions";
+
+          const selectBtn = document.createElement("button");
+          selectBtn.type = "button";
+          selectBtn.className = "btn btn-secondary btn-sm";
+          selectBtn.textContent = "Select";
+          selectBtn.title = "Load link into box (useful for Trimming)";
+          selectBtn.addEventListener("click", () => {
+            el.urlInput.value = item.url;
+            hideSearchResults();
+            updatePrimaryButtonLabel();
+            fetchPreview(item.url);
+            el.urlInput.focus();
+          });
+
+          const queueBtn = document.createElement("button");
+          queueBtn.type = "button";
+          queueBtn.className = "btn btn-primary btn-sm";
+          queueBtn.textContent = "Queue";
+          queueBtn.addEventListener("click", async () => {
+            queueBtn.disabled = true;
+            queueBtn.textContent = "Added ✓";
+            await enqueueUrls([item.url]);
+            setTimeout(() => {
+              queueBtn.disabled = false;
+              queueBtn.textContent = "Queue";
+            }, 900);
+          });
+
+          actions.append(selectBtn, queueBtn);
+          row.append(thumb, info, actions);
+          el.searchList.append(row);
+        });
+      }
+
+      el.searchWrap.classList.remove("hidden");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Search failed.";
+      setError(msg);
+      showToast(msg, "error");
+    } finally {
+      el.convertBtn.disabled = false;
+      updatePrimaryButtonLabel();
+    }
+  }
+
+  function applyTheme(theme) {
+    const isDark = theme === "dark";
+    if (isDark) {
+      document.documentElement.setAttribute("data-theme", "dark");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+    }
+    localStorage.setItem("sonivex_theme", isDark ? "dark" : "light");
+    el.themeIconMoon.classList.toggle("hidden", isDark);
+    el.themeIconSun.classList.toggle("hidden", !isDark);
+  }
+
+  async function loadSettings() {
+    try {
+      const res = await fetch("/api/settings");
+      if (!res.ok) return;
+      const data = await res.json();
+      el.settingsFolder.value = data.output_dir || "";
+      defaultOutputDir = data.default_dir || "";
+      el.settingsCleanTitles.checked = Boolean(data.clean_titles);
+      el.settingsSponsorblock.checked = Boolean(data.sponsorblock_music);
+      el.settingsNormalize.checked = Boolean(data.normalize_audio);
+      el.settingsSkipDuplicates.checked = Boolean(data.skip_duplicates);
+      el.settingsCookies.value = data.cookies_browser || "";
+      const count = data.archive_count || 0;
+      el.settingsArchiveCount.textContent = `${count} ${count === 1 ? "track" : "tracks"} in archive`;
+    } catch {
+      // Ignore
+    }
+  }
+
+  async function saveSettings() {
+    el.saveSettingsBtn.disabled = true;
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          output_dir: el.settingsFolder.value.trim(),
+          clean_titles: el.settingsCleanTitles.checked,
+          sponsorblock_music: el.settingsSponsorblock.checked,
+          normalize_audio: el.settingsNormalize.checked,
+          skip_duplicates: el.settingsSkipDuplicates.checked,
+          cookies_browser: el.settingsCookies.value,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not save settings.");
+      el.settingsFolder.value = data.output_dir || "";
+      const count = data.archive_count || 0;
+      el.settingsArchiveCount.textContent = `${count} ${count === 1 ? "track" : "tracks"} in archive`;
+      showToast("Settings saved", "success");
+      loadLibrary();
+      checkHealth();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not save settings.", "error", 4000);
+    } finally {
+      el.saveSettingsBtn.disabled = false;
+    }
+  }
+
+  async function checkHealth() {
+    try {
+      const res = await fetch("/api/health");
+      if (!res.ok) throw new Error("Health check failed");
+      const data = await res.json();
+      if (!data.ffmpeg) {
+        engineReady = false;
+        el.banner.classList.add("is-error");
+        el.bannerText.textContent =
+          "FFmpeg is missing. Install FFmpeg or run pip install imageio-ffmpeg.";
+        return false;
+      }
+      engineReady = true;
+      el.banner.classList.remove("is-error");
+      const sourceLabel = data.ffmpeg_source === "bundled" ? "bundled FFmpeg" : "system FFmpeg";
+      const ver = data.ytdlp_version ? ` ${data.ytdlp_version}` : "";
+      el.bannerText.innerHTML = `Ready locally &mdash; <strong>yt-dlp${ver}</strong> &amp; <strong>${sourceLabel}</strong>.`;
+      return true;
+    } catch {
+      engineReady = false;
+      el.banner.classList.add("is-error");
+      el.bannerText.textContent = "Local backend is unavailable. Make sure app.py is running.";
+      return false;
+    }
+  }
+
+  async function handleUpdateYtdlp() {
+    const originalLabel = el.updateYtdlpBtn.textContent;
+    el.updateYtdlpBtn.disabled = true;
+    el.updateYtdlpBtn.textContent = "Updating...";
+
+    try {
+      const res = await fetch("/api/update-ytdlp", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Failed to update yt-dlp.");
+
+      if (data.status === "updated") {
+        el.banner.classList.remove("is-error");
+        el.bannerText.innerHTML = `Updated <strong>yt-dlp</strong> (${data.before} &rarr; <strong>${data.after}</strong>). Restart <code>app.py</code> to load the new version.`;
+        showToast(`Updated yt-dlp to ${data.after}`, "success", 4500);
+      } else {
+        el.banner.classList.remove("is-error");
+        el.bannerText.innerHTML = `<strong>yt-dlp ${data.after}</strong> is already up to date.`;
+        showToast(`yt-dlp ${data.after} is already up to date`, "success");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not update yt-dlp.";
+      el.banner.classList.add("is-error");
+      el.bannerText.textContent = msg;
+      showToast(msg, "error", 4500);
+    } finally {
+      el.updateYtdlpBtn.disabled = false;
+      el.updateYtdlpBtn.textContent = originalLabel;
+    }
+  }
+
+  async function openDownloadsFolder() {
+    try {
+      const res = await fetch("/api/open-folder", { method: "POST" });
+      if (res.ok) showToast("Opened save folder", "info", 2200);
+    } catch {
+      showToast("Could not open folder", "error");
+    }
+  }
+
+  async function enqueueUrls(urls) {
+    if (!engineReady) {
+      setError("Converter engine is not ready. Check the status banner above.");
+      return false;
+    }
+
+    const payload = {
+      urls,
+      bitrate: selectedBitrate,
+      audio_format: selectedFormat,
+      embed_metadata: el.optMetadata.checked,
+      embed_thumbnail: el.optThumbnail.checked,
+      clean_titles: el.settingsCleanTitles.checked,
+      sponsorblock_music: el.settingsSponsorblock.checked,
+      normalize_audio: el.settingsNormalize.checked,
+      skip_duplicates: el.settingsSkipDuplicates.checked,
+      allow_playlist: el.optPlaylist.checked,
+      start_time: el.optTrim.checked ? el.trimStart.value.trim() : "",
+      end_time: el.optTrim.checked ? el.trimEnd.value.trim() : "",
+    };
+
+    const res = await fetch("/api/convert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body.detail || "Failed to queue conversion.");
+    }
+
+    fetch("/api/queue")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((q) => {
+        if (q) renderQueue(q);
+      })
+      .catch(() => {});
+
+    showToast(
+      urls.length === 1
+        ? `Added to queue (${selectedFormat.toUpperCase()})`
+        : `Added ${urls.length} links to queue`,
+      "info",
+      2400
+    );
+    return true;
+  }
+
+  function renderQueue(snapshot) {
+    const jobs = snapshot.jobs || [];
+    if (jobs.length === 0) {
+      el.queueSection.classList.add("hidden");
+      document.title = DEFAULT_TITLE;
+      queueInitialized = true;
+      return;
+    }
+
+    el.queueSection.classList.remove("hidden");
+
+    const activeCount = snapshot.active_count || 0;
+    const finishedCount = jobs.length - activeCount;
+    if (activeCount > 0) {
+      el.queueSummary.textContent = `${activeCount} active  •  ${finishedCount} finished`;
+      const runningJob = jobs.find((j) => j.status === "running");
+      if (runningJob && runningJob.stage === "downloading" && runningJob.percent > 0) {
+        document.title = `(${Math.round(runningJob.percent)}%) Sonivex`;
+      } else {
+        document.title = "Converting... — Sonivex";
+      }
+    } else {
+      el.queueSummary.textContent = `${finishedCount} finished`;
+      document.title = DEFAULT_TITLE;
+    }
+    el.clearQueueBtn.classList.toggle("hidden", finishedCount === 0);
+
+    let shouldRefreshLibrary = false;
+    el.queueList.innerHTML = "";
+
+    jobs.forEach((job) => {
+      if (job.status === "completed" && !knownCompletedIds.has(job.job_id)) {
+        knownCompletedIds.add(job.job_id);
+        if (queueInitialized) {
+          shouldRefreshLibrary = true;
+          const label =
+            job.results && job.results.length > 1
+              ? `Saved ${job.results.length} audio files`
+              : `Saved: ${job.title || "Audio ready"}`;
+          showToast(label, "success", 3800);
+        }
+      }
+      if (job.status === "error" && !knownErrorIds.has(job.job_id)) {
+        knownErrorIds.add(job.job_id);
+        if (queueInitialized) {
+          showToast(job.error || "Conversion failed", "error", 4500);
+        }
+      }
+
+      const card = document.createElement("div");
+      card.className = "job-card";
+      if (job.status === "running") card.classList.add("is-running");
+      if (job.status === "error") card.classList.add("is-error");
+
+      const top = document.createElement("div");
+      top.className = "job-top";
+
+      const info = document.createElement("div");
+      info.className = "job-info";
+
+      const title = document.createElement("div");
+      title.className = "job-title";
+      title.textContent = job.title || job.url;
+      title.title = job.title || job.url;
+
+      const sub = document.createElement("div");
+      sub.className = "job-sub";
+
+      const statusBadge = document.createElement("span");
+      statusBadge.className = "job-badge";
+      const fmtUpper = (job.audio_format || "mp3").toUpperCase();
+      if (job.status === "completed") {
+        statusBadge.classList.add("is-done");
+        statusBadge.textContent =
+          job.results && job.results.length > 1
+            ? `Done (${job.results.length} files)`
+            : "Done";
+      } else if (job.status === "skipped") {
+        statusBadge.textContent = "Skipped (duplicate)";
+      } else if (job.status === "error") {
+        statusBadge.classList.add("is-error");
+        statusBadge.textContent = "Failed";
+      } else if (job.status === "cancelled") {
+        statusBadge.textContent = "Cancelled";
+      } else if (job.status === "queued") {
+        statusBadge.textContent = "Queued";
+      } else {
+        statusBadge.classList.add("is-running");
+        const stageLabels = {
+          fetching: "Fetching info...",
+          downloading: "Downloading",
+          sponsorblock: "SponsorBlock trim...",
+          converting: `Converting ${fmtUpper}...`,
+          tagging: "Writing metadata...",
+          artwork: "Embedding cover art...",
+          done: "Finishing...",
+        };
+        let label = stageLabels[job.stage] || "Processing...";
+        if (job.total_items > 1) {
+          label = `${job.current_index}/${job.total_items} ${label}`;
+        }
+        statusBadge.innerHTML = `<span class="mini-spinner" aria-hidden="true"></span><span>${label}</span>`;
+      }
+
+      sub.append(statusBadge);
+
+      const fmtSpan = document.createElement("span");
+      fmtSpan.textContent =
+        job.audio_format === "wav" ? "WAV" : `${fmtUpper} ${job.bitrate} kbps`;
+      sub.append(fmtSpan);
+
+      if (job.start_time || job.end_time) {
+        const trimSpan = document.createElement("span");
+        trimSpan.textContent = `Trim ${job.start_time || "0:00"}–${job.end_time || "end"}`;
+        sub.append(trimSpan);
+      }
+
+      if (job.status === "running" && (job.speed || job.eta)) {
+        const stats = document.createElement("span");
+        stats.textContent = [job.speed, job.eta ? `ETA ${job.eta}` : ""].filter(Boolean).join(" · ");
+        sub.append(stats);
+      }
+
+      if (job.status === "completed" && job.results && job.results.length === 1) {
+        const r = job.results[0];
+        if (r.size_bytes) {
+          const sizeSpan = document.createElement("span");
+          sizeSpan.textContent = formatBytes(r.size_bytes);
+          sub.append(sizeSpan);
+        }
+      }
+
+      info.append(title, sub);
+
+      const actions = document.createElement("div");
+      actions.className = "job-actions";
+
+      if (job.status === "queued" || job.status === "running") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-secondary btn-sm";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", () => {
+          cancelBtn.disabled = true;
+          cancelBtn.textContent = "Cancelling...";
+          fetch(`/api/jobs/${encodeURIComponent(job.job_id)}/cancel`, { method: "POST" })
+            .then(() => showToast("Cancelling conversion...", "info", 2000));
+        });
+        actions.append(cancelBtn);
+      } else {
+        if (job.status === "completed" && job.results && job.results.length === 1) {
+          const item = job.results[0];
+          const fileUrl = `/api/files/${encodeURIComponent(item.filename)}`;
+
+          const playBtn = document.createElement("button");
+          playBtn.type = "button";
+          playBtn.className = "icon-btn";
+          playBtn.title = "Play";
+          playBtn.setAttribute("aria-label", `Play ${item.title}`);
+          playBtn.innerHTML =
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
+          playBtn.addEventListener("click", () =>
+            playLibraryFile({ filename: item.filename, title: item.title, url: fileUrl })
+          );
+
+          const dlLink = document.createElement("a");
+          dlLink.className = "icon-btn";
+          dlLink.href = `${fileUrl}?download=1`;
+          dlLink.setAttribute("download", item.filename);
+          dlLink.title = "Download";
+          dlLink.setAttribute("aria-label", `Download ${item.title}`);
+          dlLink.innerHTML =
+            '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+
+          actions.append(playBtn, dlLink);
+        }
+
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "icon-btn";
+        dismissBtn.title = "Dismiss";
+        dismissBtn.setAttribute("aria-label", "Dismiss job");
+        dismissBtn.innerHTML = "&times;";
+        dismissBtn.addEventListener("click", () => {
+          fetch(`/api/jobs/${encodeURIComponent(job.job_id)}`, { method: "DELETE" });
+        });
+        actions.append(dismissBtn);
+      }
+
+      top.append(info, actions);
+      card.append(top);
+
+      if (job.status === "running") {
+        const pct = Math.max(0, Math.min(100, Math.round(job.percent || 0)));
+        const isIndeterminate =
+          job.stage === "fetching" ||
+          job.stage === "sponsorblock" ||
+          job.stage === "converting" ||
+          job.stage === "tagging" ||
+          job.stage === "artwork" ||
+          (job.stage === "downloading" && pct === 0);
+        const progRow = document.createElement("div");
+        progRow.className = "job-progress-row";
+        progRow.innerHTML = `
+          <div class="progress-track"><div class="progress-fill ${isIndeterminate ? "is-indeterminate" : ""}" style="width:${pct}%"></div></div>
+          <span class="progress-pct">${isIndeterminate ? "..." : `${pct}%`}</span>
+        `;
+        card.append(progRow);
+      }
+
+      if (job.status === "error" && job.error) {
+        const errEl = document.createElement("div");
+        errEl.className = "job-error-text";
+        errEl.textContent = job.error;
+        card.append(errEl);
+      } else if (job.status === "skipped" && job.error) {
+        const skipEl = document.createElement("div");
+        skipEl.className = "archive-hint";
+        skipEl.textContent = job.error;
+        card.append(skipEl);
+      }
+
+      el.queueList.append(card);
+    });
+
+    queueInitialized = true;
+    if (shouldRefreshLibrary) {
+      loadLibrary();
+    }
+  }
+
+  function connectQueueStream() {
+    if (queueEventSource) queueEventSource.close();
+    const es = new EventSource("/api/queue/events");
+    queueEventSource = es;
+
+    es.onmessage = (event) => {
+      try {
+        renderQueue(JSON.parse(event.data));
+      } catch {
+        // Ignore malformed event
+      }
+    };
+
+    es.onerror = () => {
+      es.close();
+      setTimeout(connectQueueStream, 3000);
+    };
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+
+    const isBatch = el.optBatch.checked;
+    if (!isBatch) {
+      const single = el.urlInput.value.trim();
+      if (!single) {
+        setError("Paste a YouTube link or type a song name to search.");
+        return;
+      }
+      if (!isYouTubeUrl(single)) {
+        await runSearch(single);
+        return;
+      }
+    }
+
+    let urls = [];
+    if (isBatch) {
+      urls = el.batchInput.value
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    } else {
+      urls = [el.urlInput.value.trim()];
+    }
+
+    if (urls.length === 0) {
+      setError("Paste at least one YouTube link.");
+      return;
+    }
+
+    const badUrl = urls.find((u) => !isYouTubeUrl(u));
+    if (badUrl) {
+      setError("Enter valid YouTube URLs (youtube.com or youtu.be).");
+      return;
+    }
+
+    const submitBtn = isBatch ? el.batchConvertBtn : el.convertBtn;
+    const origBtnText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Adding...";
+
+    try {
+      await enqueueUrls(urls);
+
+      submitBtn.textContent = "Queued ✓";
+      setTimeout(() => {
+        submitBtn.textContent = origBtnText;
+        submitBtn.disabled = false;
+        if (!isBatch) updatePrimaryButtonLabel();
+      }, 650);
+
+      if (isBatch) {
+        el.batchInput.value = "";
+        updateBatchCount();
+        el.batchInput.focus();
+      } else {
+        el.urlInput.value = "";
+        hidePreview();
+        el.urlInput.focus();
+      }
+    } catch (err) {
+      submitBtn.textContent = origBtnText;
+      submitBtn.disabled = false;
+      const msg = err instanceof Error ? err.message : "Failed to queue conversion.";
+      setError(msg);
+      showToast(msg, "error");
+    }
+  }
+
+  function setStickyPlayerVisible(visible) {
+    el.libraryPlayerBar.classList.toggle("hidden", !visible);
+    document.body.classList.toggle("has-sticky-player", visible);
+    const shell = document.querySelector(".app-shell");
+    if (shell) shell.classList.toggle("has-player", visible);
+  }
+
+  function playLibraryFile(file) {
+    if (currentlyPlayingFile === file.filename && !el.libraryAudio.paused) {
+      el.libraryAudio.pause();
+      updatePlayingRowHighlight();
+      return;
+    }
+
+    currentlyPlayingFile = file.filename;
+    el.libraryPlayerTitle.textContent = file.title;
+    el.libraryAudio.src = file.url;
+    setStickyPlayerVisible(true);
+    el.libraryAudio.play().catch(() => {});
+    updatePlayingRowHighlight();
+  }
+
+  function updatePlayingRowHighlight() {
+    el.libraryList.querySelectorAll(".track-row").forEach((row) => {
+      const isCurrent = row.dataset.filename === currentlyPlayingFile && !el.libraryAudio.paused;
+      row.classList.toggle("is-playing", isCurrent);
+      const btn = row.querySelector(".play-btn");
+      if (btn) {
+        btn.setAttribute("aria-label", isCurrent ? "Pause" : "Play");
+        btn.innerHTML = isCurrent
+          ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
+          : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
+      }
+    });
+  }
+
+  async function deleteLibraryFile(filename) {
+    try {
+      const res = await fetch(`/api/files/${encodeURIComponent(filename)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        if (currentlyPlayingFile === filename) {
+          el.libraryAudio.pause();
+          setStickyPlayerVisible(false);
+          currentlyPlayingFile = null;
+        }
+        showToast(`Deleted ${filename}`, "info", 2400);
+        loadLibrary();
+      }
+    } catch {
+      showToast("Could not delete file", "error");
+    }
+  }
+
+  function startInlineRename(row, file) {
+    const info = row.querySelector(".track-info");
+    if (!info || info.querySelector(".rename-input")) return;
+
+    const titleEl = info.querySelector(".track-title");
+    titleEl.classList.add("hidden");
+
+    const wrap = document.createElement("div");
+    wrap.className = "rename-inline-row";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "rename-input";
+    input.value = file.title;
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary btn-sm";
+    saveBtn.textContent = "Save";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-secondary btn-sm";
+    cancelBtn.textContent = "Cancel";
+
+    const cleanup = () => {
+      wrap.remove();
+      titleEl.classList.remove("hidden");
+    };
+
+    const commit = async () => {
+      const next = input.value.trim();
+      if (!next || next === file.title) {
+        cleanup();
+        return;
+      }
+      saveBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/files/${encodeURIComponent(file.filename)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ new_name: next }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.detail || "Rename failed.");
+        showToast(`Renamed to ${body.title}`, "success", 2400);
+        loadLibrary();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Rename failed.", "error");
+        saveBtn.disabled = false;
+      }
+    };
+
+    saveBtn.addEventListener("click", commit);
+    cancelBtn.addEventListener("click", cleanup);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commit();
+      } else if (e.key === "Escape") {
+        cleanup();
+      }
+    });
+
+    wrap.append(input, saveBtn, cancelBtn);
+    info.prepend(wrap);
+    input.focus();
+    input.select();
+  }
+
+  function renderLibrary() {
+    const query = el.librarySearch.value.trim().toLowerCase();
+    const files = query
+      ? allLibraryFiles.filter((f) => f.filename.toLowerCase().includes(query))
+      : allLibraryFiles;
+
+    el.librarySearchWrap.classList.toggle("hidden", allLibraryFiles.length === 0);
+    el.downloadZipBtn.classList.toggle("hidden", files.length === 0);
+    el.downloadZipBtn.href = query
+      ? `/api/files-zip?q=${encodeURIComponent(query)}`
+      : "/api/files-zip";
+
+    if (allLibraryFiles.length === 0) {
+      el.librarySummary.textContent = "No audio files saved yet";
+      el.libraryList.innerHTML =
+        '<div class="library-empty">Converted tracks will appear here automatically.</div>';
+      return;
+    }
+
+    const totalBytes = files.reduce((sum, f) => sum + (f.size_bytes || 0), 0);
+    el.librarySummary.textContent = query
+      ? `Showing ${files.length} of ${allLibraryFiles.length} tracks  •  ${formatBytes(totalBytes)}`
+      : `${files.length} ${files.length === 1 ? "track" : "tracks"}  •  ${formatBytes(totalBytes)}`;
+
+    if (files.length === 0) {
+      el.libraryList.innerHTML =
+        '<div class="library-empty">No saved tracks match your filter.</div>';
+      return;
+    }
+
+    el.libraryList.innerHTML = "";
+    files.forEach((file) => {
+      const row = document.createElement("div");
+      row.className = "track-row";
+      row.dataset.filename = file.filename;
+
+      const main = document.createElement("div");
+      main.className = "track-main";
+
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "play-btn";
+      playBtn.setAttribute("aria-label", "Play");
+      playBtn.innerHTML =
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
+      playBtn.addEventListener("click", () => playLibraryFile(file));
+
+      const info = document.createElement("div");
+      info.className = "track-info";
+
+      const titleEl = document.createElement("div");
+      titleEl.className = "track-title";
+      titleEl.textContent = file.title;
+      titleEl.title = file.filename;
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "track-meta";
+
+      const fmtPill = document.createElement("span");
+      fmtPill.className = "fmt-pill";
+      fmtPill.textContent = (file.format || "mp3").toUpperCase();
+      metaEl.append(fmtPill);
+
+      const metaParts = [];
+      if (file.duration) metaParts.push(formatDuration(file.duration));
+      if (file.bitrate && file.format !== "wav") metaParts.push(`${file.bitrate} kbps`);
+      metaParts.push(formatBytes(file.size_bytes));
+      const metaText = document.createElement("span");
+      metaText.textContent = metaParts.join("  •  ");
+      metaEl.append(metaText);
+
+      info.append(titleEl, metaEl);
+      main.append(playBtn, info);
+
+      const actions = document.createElement("div");
+      actions.className = "track-actions";
+
+      const renameBtn = document.createElement("button");
+      renameBtn.type = "button";
+      renameBtn.className = "icon-btn";
+      renameBtn.title = "Rename";
+      renameBtn.setAttribute("aria-label", `Rename ${file.title}`);
+      renameBtn.innerHTML =
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+      renameBtn.addEventListener("click", () => startInlineRename(row, file));
+
+      const dlLink = document.createElement("a");
+      dlLink.className = "icon-btn";
+      dlLink.href = file.download_url;
+      dlLink.setAttribute("download", file.filename);
+      dlLink.title = "Download";
+      dlLink.setAttribute("aria-label", `Download ${file.title}`);
+      dlLink.innerHTML =
+        '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "icon-btn danger";
+      delBtn.title = "Delete file";
+      delBtn.setAttribute("aria-label", `Delete ${file.title}`);
+      delBtn.innerHTML =
+        '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+      delBtn.addEventListener("click", () => deleteLibraryFile(file.filename));
+
+      actions.append(renameBtn, dlLink, delBtn);
+      row.append(main, actions);
+      el.libraryList.append(row);
+    });
+
+    updatePlayingRowHighlight();
+  }
+
+  async function loadLibrary() {
+    try {
+      const res = await fetch("/api/files");
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      allLibraryFiles = data.files || [];
+      renderLibrary();
+    } catch {
+      el.librarySummary.textContent = "Could not load saved files";
+    }
+  }
+
+  // Event Listeners
+  el.form.addEventListener("submit", handleSubmit);
+  el.updateYtdlpBtn.addEventListener("click", handleUpdateYtdlp);
+  el.urlInput.addEventListener("input", schedulePreviewCheck);
+  el.previewClose.addEventListener("click", hidePreview);
+  el.searchCloseBtn.addEventListener("click", hideSearchResults);
+  el.librarySearch.addEventListener("input", renderLibrary);
+
+  el.toggleSettingsBtn.addEventListener("click", () => {
+    const willOpen = el.settingsPanel.classList.contains("hidden");
+    el.settingsPanel.classList.toggle("hidden", !willOpen);
+    el.toggleSettingsBtn.classList.toggle("is-active", willOpen);
+    if (willOpen) loadSettings();
+  });
+
+  el.closeSettingsBtn.addEventListener("click", () => {
+    el.settingsPanel.classList.add("hidden");
+    el.toggleSettingsBtn.classList.remove("is-active");
+  });
+
+  el.browseFolderBtn.addEventListener("click", async () => {
+    el.browseFolderBtn.disabled = true;
+    el.browseFolderBtn.textContent = "Opening...";
+    try {
+      const res = await fetch("/api/pick-folder", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || "Could not open folder picker");
+      }
+      if (data.output_dir) {
+        el.settingsFolder.value = data.output_dir;
+        showToast("Folder selected — click Save Settings to apply", "info", 3000);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not open folder picker", "error", 4000);
+    } finally {
+      el.browseFolderBtn.disabled = false;
+      el.browseFolderBtn.textContent = "Browse";
+    }
+  });
+
+  el.resetFolderBtn.addEventListener("click", () => {
+    el.settingsFolder.value = defaultOutputDir;
+  });
+
+  el.saveSettingsBtn.addEventListener("click", saveSettings);
+
+  el.themeToggleBtn.addEventListener("click", () => {
+    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    applyTheme(isDark ? "light" : "dark");
+  });
+
+  el.clearArchiveBtn.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/clear-archive", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        el.settingsArchiveCount.textContent = "0 tracks in archive";
+        showToast(`Cleared ${data.cleared || 0} archive entries`, "info");
+      }
+    } catch {
+      showToast("Could not clear archive", "error");
+    }
+  });
+
+  el.shutdownServerBtn.addEventListener("click", async () => {
+    el.shutdownServerBtn.disabled = true;
+    try {
+      await fetch("/api/shutdown", { method: "POST" });
+      el.banner.classList.add("is-error");
+      el.bannerText.textContent = "Server stopped. Launch start_silent.vbs or start.bat to restart.";
+      showToast("Local server stopped", "info", 5000);
+    } catch {
+      el.shutdownServerBtn.disabled = false;
+    }
+  });
+
+  el.formatSelector.addEventListener("click", (event) => {
+    const btn = event.target.closest(".seg-btn");
+    if (!btn) return;
+    applyFormat(btn.dataset.format);
+  });
+
+  el.bitrateSelector.addEventListener("click", (event) => {
+    const btn = event.target.closest(".seg-btn");
+    if (!btn) return;
+    applyBitrate(btn.dataset.bitrate);
+  });
+
+  el.optBatch.addEventListener("change", () => {
+    const isBatch = el.optBatch.checked;
+    el.singleRow.classList.toggle("hidden", isBatch);
+    el.batchRow.classList.toggle("hidden", !isBatch);
+    hidePreview();
+    hideSearchResults();
+    setError("");
+    if (isBatch) {
+      el.batchInput.focus();
+      updateBatchCount();
+    } else {
+      el.urlInput.focus();
+    }
+  });
+
+  el.optTrim.addEventListener("change", () => {
+    el.trimRow.classList.toggle("hidden", !el.optTrim.checked);
+    if (el.optTrim.checked) el.trimStart.focus();
+  });
+
+  el.trimClearBtn.addEventListener("click", () => {
+    el.trimStart.value = "";
+    el.trimEnd.value = "";
+    el.trimStart.focus();
+  });
+
+  el.optThumbnail.addEventListener("change", () => {
+    localStorage.setItem("sonivex_thumbnail", el.optThumbnail.checked ? "1" : "0");
+  });
+
+  el.optMetadata.addEventListener("change", () => {
+    localStorage.setItem("sonivex_metadata", el.optMetadata.checked ? "1" : "0");
+  });
+
+  el.batchInput.addEventListener("input", updateBatchCount);
+  el.batchInput.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      el.form.requestSubmit();
+    }
+  });
+
+  el.pasteBtn.addEventListener("click", async () => {
+    setError("");
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (text) {
+        el.urlInput.value = text;
+        el.urlInput.focus();
+        schedulePreviewCheck();
+        el.pasteBtn.textContent = "Pasted ✓";
+        setTimeout(() => {
+          el.pasteBtn.textContent = "Paste";
+        }, 900);
+      } else {
+        showToast("Clipboard is empty", "info", 2000);
+      }
+    } catch {
+      el.urlInput.focus();
+      setError("Clipboard access was blocked by the browser. Press Ctrl+V to paste.");
+    }
+  });
+
+  el.clearQueueBtn.addEventListener("click", () => {
+    fetch("/api/queue/clear", { method: "POST" })
+      .then(() => showToast("Cleared finished jobs", "info", 2000));
+  });
+
+  el.openFolderBtn.addEventListener("click", openDownloadsFolder);
+  el.headerOpenFolderBtn.addEventListener("click", openDownloadsFolder);
+
+  el.libraryPlayerClose.addEventListener("click", () => {
+    el.libraryAudio.pause();
+    setStickyPlayerVisible(false);
+    currentlyPlayingFile = null;
+    updatePlayingRowHighlight();
+  });
+
+  el.libraryAudio.addEventListener("play", updatePlayingRowHighlight);
+  el.libraryAudio.addEventListener("pause", updatePlayingRowHighlight);
+  el.libraryAudio.addEventListener("ended", updatePlayingRowHighlight);
+
+  // Initialize + Handle Bookmarklet (?url=...&auto=1)
+  applyTheme(localStorage.getItem("sonivex_theme") || "light");
+  applyFormat(selectedFormat);
+  applyBitrate(selectedBitrate);
+  loadSettings();
+  loadLibrary();
+  connectQueueStream();
+
+  const params = new URLSearchParams(window.location.search);
+  const incomingUrl = (params.get("url") || "").trim();
+  const autoQueue = params.get("auto") === "1";
+
+  checkHealth().then(async (ok) => {
+    if (incomingUrl && isYouTubeUrl(incomingUrl)) {
+      window.history.replaceState({}, "", "/");
+      if (autoQueue && ok) {
+        try {
+          await enqueueUrls([incomingUrl]);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : "Could not queue link.", "error");
+        }
+      } else {
+        el.urlInput.value = incomingUrl;
+        schedulePreviewCheck();
+      }
+    }
+  });
+})();

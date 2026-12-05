@@ -1,0 +1,693 @@
+"""Core YouTube-to-Audio converter using yt-dlp and FFmpeg.
+
+Supports MP3, M4A, and WAV output, YouTube search, link preview,
+Start/End trimming, ID3/metadata tagging, cover art embedding,
+SponsorBlock (music), FFmpeg loudness normalization, duplicate
+skipping via archive, browser cookies, and title cleanup.
+"""
+
+from __future__ import annotations
+
+import difflib
+import math
+import os
+import re
+import shutil
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+import yt_dlp
+from yt_dlp.utils import download_range_func
+
+ALLOWED_BITRATES = ("128", "192", "256", "320")
+ALLOWED_FORMATS = ("mp3", "m4a", "wav")
+ALLOWED_COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave")
+AUDIO_EXTENSIONS = {".mp3", ".m4a", ".wav"}
+ARCHIVE_FILENAME = ".sonivex_archive.txt"
+YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+}
+_TIME_PART_RE = re.compile(r"^\d+(?:\.\d+)?$")
+
+_CLUTTER_PATTERNS = [
+    re.compile(
+        r"\s*[\(\[\{]\s*(?:"
+        r"official\s+(?:music\s+)?(?:video|audio|lyric\s+video|lyrics|visualizer|mv|hd\s+video)"
+        r"|music\s+video"
+        r"|lyric(?:s)?\s*(?:video)?"
+        r"|audio\s*(?:only)?"
+        r"|visualizer"
+        r"|full\s+(?:hd|audio|video)"
+        r"|hd|4k|hq|mv|m/v"
+        r")\s*[\)\]\}]",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\s*\|\s*(?:official\s+(?:music\s+)?(?:video|audio)|lyrics?)\s*$", re.IGNORECASE),
+]
+_INVALID_FS_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_VARIANT_KEYWORDS = {
+    "remix",
+    "live",
+    "acoustic",
+    "instrumental",
+    "karaoke",
+    "cover",
+    "slowed",
+    "reverb",
+    "sped",
+    "nightcore",
+    "mashup",
+    "demo",
+    "unplugged",
+    "extended",
+    "club",
+    "dub",
+    "orchestral",
+    "piano",
+    "guitar",
+}
+_NOISE_WORDS = {
+    "official",
+    "music",
+    "video",
+    "audio",
+    "lyric",
+    "lyrics",
+    "visualizer",
+    "hd",
+    "hq",
+    "4k",
+    "mv",
+    "full",
+    "song",
+    "1080p",
+    "720p",
+    "remastered",
+}
+
+
+class ConversionCancelled(Exception):
+    """Raised when a user cancels an active conversion job."""
+
+
+class AlreadyDownloaded(Exception):
+    """Raised when all requested items were already recorded in the download archive."""
+
+
+def is_valid_youtube_url(url: str) -> bool:
+    """Return True if the string is a valid http(s) YouTube URL."""
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    return host in YOUTUBE_HOSTS or host.endswith(".youtube.com")
+
+
+def clean_video_title(title: str) -> str:
+    """Remove common YouTube clutter tags and unsafe filename characters."""
+    cleaned = title.strip()
+    for pattern in _CLUTTER_PATTERNS:
+        cleaned = pattern.sub("", cleaned)
+    cleaned = _INVALID_FS_CHARS.sub("", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -_.")
+    return cleaned or "audio"
+
+
+def _normalize_title_tokens(title: str) -> tuple[str, set[str], set[str]]:
+    """Return (sorted_core_string, core_word_set, variant_word_set) for fuzzy matching."""
+    cleaned = clean_video_title(title).lower()
+    words = _WORD_RE.findall(cleaned)
+    word_set = set(words)
+    variants = word_set & _VARIANT_KEYWORDS
+    core = [w for w in words if w not in _NOISE_WORDS]
+    if not core:
+        core = words
+    core_set = set(core)
+    sorted_str = " ".join(sorted(core_set))
+    return sorted_str, core_set, variants
+
+
+def find_duplicate_file(title: str, directory: Path) -> Path | None:
+    """Return an existing audio file in `directory` that matches `title` (exact or fuzzy)."""
+    if not title or not directory.exists():
+        return None
+    in_sorted, in_words, in_variants = _normalize_title_tokens(title)
+    if not in_sorted:
+        return None
+
+    best_match: Path | None = None
+    best_score = 0.0
+
+    for path in directory.iterdir():
+        if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+            continue
+        ex_sorted, ex_words, ex_variants = _normalize_title_tokens(path.stem)
+        if not ex_sorted:
+            continue
+        # Never treat a remix/live/acoustic/etc. as a duplicate of the original (or vice versa)
+        if in_variants != ex_variants:
+            continue
+
+        if in_sorted == ex_sorted:
+            return path
+
+        ratio = difflib.SequenceMatcher(None, in_sorted, ex_sorted).ratio()
+        union = in_words | ex_words
+        jaccard = (len(in_words & ex_words) / len(union)) if union else 0.0
+        score = max(ratio, jaccard if len(in_words) >= 3 and len(ex_words) >= 3 else 0.0)
+
+        if score >= 0.84 and score > best_score:
+            best_score = score
+            best_match = path
+
+    return best_match
+
+
+def parse_timestamp(value: str | None) -> float | None:
+    """Parse a timestamp like '90', '1:30', or '01:02:03' into seconds."""
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+
+    parts = text.split(":")
+    if len(parts) > 3:
+        raise ValueError(f"Invalid timestamp '{text}'. Use SS, MM:SS, or HH:MM:SS.")
+
+    nums: list[float] = []
+    for part in parts:
+        p = part.strip()
+        if not _TIME_PART_RE.match(p):
+            raise ValueError(f"Invalid timestamp '{text}'. Use SS, MM:SS, or HH:MM:SS.")
+        nums.append(float(p))
+
+    if len(nums) == 1:
+        seconds = nums[0]
+    elif len(nums) == 2:
+        if nums[1] >= 60:
+            raise ValueError(f"Invalid seconds in '{text}'.")
+        seconds = nums[0] * 60 + nums[1]
+    else:
+        if nums[1] >= 60 or nums[2] >= 60:
+            raise ValueError(f"Invalid minutes/seconds in '{text}'.")
+        seconds = nums[0] * 3600 + nums[1] * 60 + nums[2]
+
+    if seconds < 0:
+        raise ValueError("Timestamps cannot be negative.")
+    return seconds
+
+
+def get_ffmpeg_path() -> str | None:
+    """Locate FFmpeg on system PATH, falling back to imageio-ffmpeg's bundled binary."""
+    system_ffmpeg = shutil.which("ffmpeg")
+    if system_ffmpeg:
+        return system_ffmpeg
+    try:
+        import imageio_ffmpeg  # type: ignore[import-untyped]
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def get_ytdlp_version() -> str:
+    """Return the currently loaded yt-dlp version string."""
+    return getattr(yt_dlp.version, "__version__", "unknown")
+
+
+def _pick_thumbnail(entry: dict[str, Any]) -> str:
+    if entry.get("thumbnail"):
+        return str(entry["thumbnail"])
+    thumbs = entry.get("thumbnails") or []
+    if thumbs:
+        return str(thumbs[-1].get("url") or "")
+    vid = entry.get("id")
+    if vid:
+        return f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+    return ""
+
+
+def search_youtube(query: str, limit: int = 5, cookies_browser: str = "") -> list[dict[str, Any]]:
+    """Search YouTube and return top matching videos quickly using flat extraction."""
+    cleaned = query.strip()
+    if not cleaned:
+        return []
+    count = max(1, min(10, int(limit)))
+    ydl_opts: dict[str, Any] = {
+        "extract_flat": True,
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+    }
+    if cookies_browser in ALLOWED_COOKIE_BROWSERS and cookies_browser:
+        ydl_opts["cookiesfrombrowser"] = (cookies_browser,)
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(f"ytsearch{count}:{cleaned}", download=False)
+
+    results: list[dict[str, Any]] = []
+    for entry in (info or {}).get("entries") or []:
+        if not entry:
+            continue
+        vid = entry.get("id") or ""
+        url = entry.get("url") or ""
+        if url and not url.startswith("http"):
+            url = f"https://www.youtube.com/watch?v={vid or url}"
+        elif not url and vid:
+            url = f"https://www.youtube.com/watch?v={vid}"
+        if not url:
+            continue
+        results.append(
+            {
+                "id": vid,
+                "title": entry.get("title") or "Untitled",
+                "channel": entry.get("channel") or entry.get("uploader") or "",
+                "duration": entry.get("duration") or 0,
+                "thumbnail": _pick_thumbnail(entry),
+                "url": url,
+            }
+        )
+    return results
+
+
+def preview_youtube_url(url: str, cookies_browser: str = "") -> dict[str, Any]:
+    """Fetch fast metadata preview for a YouTube video or playlist URL."""
+    cleaned = url.strip()
+    if not is_valid_youtube_url(cleaned):
+        raise ValueError("Enter a valid YouTube URL.")
+
+    ydl_opts: dict[str, Any] = {
+        "extract_flat": "in_playlist",
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+    }
+    if cookies_browser in ALLOWED_COOKIE_BROWSERS and cookies_browser:
+        ydl_opts["cookiesfrombrowser"] = (cookies_browser,)
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(cleaned, download=False)
+
+    if not info:
+        raise RuntimeError("Could not read video information.")
+
+    is_playlist = info.get("_type") == "playlist" or "entries" in info
+    entries = list(info.get("entries") or []) if is_playlist else []
+    first = entries[0] if entries else info
+
+    return {
+        "is_playlist": is_playlist,
+        "playlist_count": len(entries) if is_playlist else 1,
+        "title": info.get("title") or first.get("title") or "Untitled",
+        "channel": info.get("channel") or info.get("uploader") or first.get("channel") or "",
+        "duration": 0 if is_playlist else (info.get("duration") or 0),
+        "thumbnail": _pick_thumbnail(info) or _pick_thumbnail(first),
+        "url": cleaned,
+    }
+
+
+def _format_bytes(num_bytes: float | None) -> str:
+    if not num_bytes or num_bytes <= 0:
+        return ""
+    units = ("B", "KB", "MB", "GB")
+    size = float(num_bytes)
+    for unit in units:
+        if size < 1024.0 or unit == units[-1]:
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024.0
+    return ""
+
+
+def _format_eta(seconds: float | int | None) -> str:
+    if seconds is None or seconds < 0:
+        return ""
+    total = int(seconds)
+    mins, secs = divmod(total, 60)
+    if mins >= 60:
+        hrs, mins = divmod(mins, 60)
+        return f"{hrs}h {mins:02d}m"
+    return f"{mins}:{secs:02d}"
+
+
+def _unique_path(directory: Path, stem: str, suffix: str) -> Path:
+    candidate = directory / f"{stem}{suffix}"
+    if not candidate.exists():
+        return candidate
+    idx = 2
+    while True:
+        alt = directory / f"{stem} ({idx}){suffix}"
+        if not alt.exists():
+            return alt
+        idx += 1
+
+
+def download_mp3(
+    url: str,
+    output_dir: str | Path = "downloads",
+    bitrate: str = "320",
+    audio_format: str = "mp3",
+    embed_metadata: bool = True,
+    embed_thumbnail: bool = True,
+    clean_titles: bool = False,
+    sponsorblock_music: bool = False,
+    normalize_audio: bool = False,
+    skip_duplicates: bool = False,
+    cookies_browser: str = "",
+    allow_playlist: bool = False,
+    start_time: str | None = None,
+    end_time: str | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> list[dict[str, Any]]:
+    """Download a YouTube video (or playlist) and convert it to MP3, M4A, or WAV."""
+    cleaned_url = url.strip()
+    if not is_valid_youtube_url(cleaned_url):
+        raise ValueError("Enter a valid YouTube URL.")
+
+    start_sec = parse_timestamp(start_time)
+    end_sec = parse_timestamp(end_time)
+    if start_sec is not None and end_sec is not None and end_sec <= start_sec:
+        raise ValueError("End time must be greater than start time.")
+
+    fmt = audio_format.lower() if audio_format.lower() in ALLOWED_FORMATS else "mp3"
+    quality = bitrate if bitrate in ALLOWED_BITRATES else "320"
+    use_thumbnail = embed_thumbnail and fmt in ("mp3", "m4a")
+    browser = cookies_browser.lower().strip() if cookies_browser else ""
+    if browser not in ALLOWED_COOKIE_BROWSERS:
+        browser = ""
+
+    ffmpeg_path = get_ffmpeg_path()
+    if not ffmpeg_path:
+        raise RuntimeError(
+            "FFmpeg was not found. Install FFmpeg or run 'pip install imageio-ffmpeg'."
+        )
+
+    out_path = Path(output_dir).resolve()
+    out_path.mkdir(parents=True, exist_ok=True)
+    archive_path = out_path / ARCHIVE_FILENAME
+
+    completed_files: list[Path] = []
+    skipped_matches: list[tuple[str, str]] = []
+    state: dict[str, Any] = {
+        "title": "",
+        "current_index": 1,
+        "total_items": 1,
+    }
+
+    def emit(payload: dict[str, Any]) -> None:
+        if progress_callback:
+            progress_callback(payload)
+
+    def check_cancelled() -> None:
+        if cancel_event and cancel_event.is_set():
+            raise ConversionCancelled("Conversion cancelled.")
+
+    def progress_hook(d: dict[str, Any]) -> None:
+        check_cancelled()
+        info = d.get("info_dict") or {}
+        if info.get("title"):
+            state["title"] = str(info["title"])
+        if info.get("playlist_index"):
+            state["current_index"] = int(info["playlist_index"])
+        if info.get("n_entries"):
+            state["total_items"] = int(info["n_entries"])
+
+        status = d.get("status")
+        if status == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            downloaded = d.get("downloaded_bytes") or 0
+            if total > 0:
+                percent = round((downloaded / total) * 100, 1)
+            else:
+                frag_idx = d.get("fragment_index") or 0
+                frag_cnt = d.get("fragment_count") or 0
+                percent = round((frag_idx / frag_cnt) * 100, 1) if frag_cnt > 0 else 0.0
+            speed = d.get("speed")
+            eta = d.get("eta")
+            emit(
+                {
+                    "stage": "downloading",
+                    "percent": min(99.0, max(0.0, percent)),
+                    "speed": f"{_format_bytes(speed)}/s" if speed else "",
+                    "eta": _format_eta(eta),
+                    "title": state["title"],
+                    "current_index": state["current_index"],
+                    "total_items": state["total_items"],
+                }
+            )
+        elif status == "finished":
+            emit(
+                {
+                    "stage": "converting",
+                    "percent": 100.0,
+                    "speed": "",
+                    "eta": "",
+                    "title": state["title"],
+                    "current_index": state["current_index"],
+                    "total_items": state["total_items"],
+                }
+            )
+
+    def postprocessor_hook(d: dict[str, Any]) -> None:
+        check_cancelled()
+        pp_name = str(d.get("postprocessor") or "")
+        pp_status = d.get("status")
+        if pp_status == "started":
+            stage = "converting"
+            if "SponsorBlock" in pp_name or "ModifyChapters" in pp_name:
+                stage = "sponsorblock"
+            elif "Thumbnail" in pp_name:
+                stage = "artwork"
+            elif "Metadata" in pp_name:
+                stage = "tagging"
+            emit(
+                {
+                    "stage": stage,
+                    "percent": 100.0,
+                    "speed": "",
+                    "eta": "",
+                    "title": state["title"],
+                    "current_index": state["current_index"],
+                    "total_items": state["total_items"],
+                }
+            )
+        elif pp_status == "finished":
+            info = d.get("info_dict") or {}
+            filepath = info.get("filepath")
+            if filepath and str(filepath).lower().endswith(f".{fmt}"):
+                p = Path(filepath)
+                if p.exists() and p not in completed_files:
+                    completed_files.append(p)
+
+    extract_pp: dict[str, Any] = {
+        "key": "FFmpegExtractAudio",
+        "preferredcodec": fmt,
+    }
+    if fmt != "wav":
+        extract_pp["preferredquality"] = quality
+
+    postprocessors: list[dict[str, Any]] = []
+    if sponsorblock_music:
+        postprocessors.append({"key": "SponsorBlock", "categories": ["music_offtopic"]})
+        postprocessors.append(
+            {"key": "ModifyChapters", "remove_sponsor_segments": ["music_offtopic"]}
+        )
+
+    postprocessors.append(extract_pp)
+    if use_thumbnail:
+        postprocessors.append({"key": "FFmpegThumbnailsConvertor", "format": "jpg"})
+    if embed_metadata:
+        postprocessors.append({"key": "FFmpegMetadata", "add_metadata": True})
+    if use_thumbnail:
+        postprocessors.append({"key": "EmbedThumbnail", "already_have_thumbnail": False})
+
+    trim_suffix = ""
+    if start_sec is not None or end_sec is not None:
+        s_label = (start_time or "0").strip().replace(":", "-")
+        e_label = (end_time or "end").strip().replace(":", "-")
+        trim_suffix = f" [{s_label}-{e_label}]"
+
+    ydl_opts: dict[str, Any] = {
+        "format": "bestaudio/best",
+        "outtmpl": str(out_path / f"%(title).165B{trim_suffix}.%(ext)s"),
+        "windowsfilenames": True,
+        "noplaylist": not allow_playlist,
+        "ffmpeg_location": ffmpeg_path,
+        "writethumbnail": use_thumbnail,
+        "postprocessors": postprocessors,
+        "progress_hooks": [progress_hook],
+        "postprocessor_hooks": [postprocessor_hook],
+        "quiet": True,
+        "no_warnings": True,
+        "overwrites": True,
+    }
+
+    if normalize_audio:
+        ydl_opts["postprocessor_args"] = {
+            "ffmpegextractaudio": ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+        }
+
+    # Skip duplicates via archive + fuzzy existing filename match (disabled when trimming a clip)
+    use_archive = skip_duplicates and start_sec is None and end_sec is None
+    if use_archive:
+        ydl_opts["download_archive"] = str(archive_path)
+
+        def _duplicate_filter(info_dict: dict[str, Any], *, incomplete: bool = False) -> str | None:
+            check_cancelled()
+            vid_title = str(info_dict.get("title") or "").strip()
+            if not vid_title:
+                return None
+            matched = find_duplicate_file(vid_title, out_path)
+            if matched is not None:
+                state["title"] = vid_title
+                skipped_matches.append((vid_title, matched.name))
+                emit(
+                    {
+                        "stage": "fetching",
+                        "percent": 0.0,
+                        "speed": "",
+                        "eta": "",
+                        "title": vid_title,
+                        "current_index": state["current_index"],
+                        "total_items": state["total_items"],
+                    }
+                )
+                return f'Already exists as "{matched.name}"'
+            return None
+
+        ydl_opts["match_filter"] = _duplicate_filter
+
+    if browser:
+        ydl_opts["cookiesfrombrowser"] = (browser,)
+
+    if start_sec is not None or end_sec is not None:
+        range_start = start_sec if start_sec is not None else 0.0
+        range_end = end_sec if end_sec is not None else math.inf
+        ydl_opts["download_ranges"] = download_range_func(None, [(range_start, range_end)])
+        ydl_opts["force_keyframes_at_cuts"] = True
+
+    emit(
+        {
+            "stage": "fetching",
+            "percent": 0.0,
+            "speed": "",
+            "eta": "",
+            "title": "",
+            "current_index": 1,
+            "total_items": 1,
+        }
+    )
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        check_cancelled()
+        info = ydl.extract_info(cleaned_url, download=True)
+
+    entries: list[dict[str, Any]] = []
+    if info:
+        if "entries" in info and info["entries"]:
+            entries = [e for e in info["entries"] if e]
+        else:
+            entries = [info]
+
+    results: list[dict[str, Any]] = []
+    for idx, audio_file in enumerate(completed_files):
+        meta = entries[idx] if idx < len(entries) else {}
+        final_file = audio_file
+
+        if clean_titles and audio_file.exists():
+            cleaned_stem = clean_video_title(audio_file.stem)
+            if cleaned_stem and cleaned_stem != audio_file.stem:
+                target = _unique_path(audio_file.parent, cleaned_stem, audio_file.suffix)
+                try:
+                    audio_file.rename(target)
+                    final_file = target
+                except OSError:
+                    final_file = audio_file
+
+        stat = final_file.stat()
+        results.append(
+            {
+                "filename": final_file.name,
+                "title": final_file.stem if clean_titles else (meta.get("title") or final_file.stem),
+                "uploader": meta.get("uploader") or meta.get("channel") or "",
+                "duration": meta.get("duration") or 0,
+                "bitrate": 0 if fmt == "wav" else int(quality),
+                "format": fmt,
+                "size_bytes": stat.st_size,
+            }
+        )
+
+    if not results and skipped_matches:
+        _, existing_name = skipped_matches[0]
+        raise AlreadyDownloaded(f'Matches existing file "{existing_name}".')
+
+    if not results and use_archive and archive_path.exists():
+        raise AlreadyDownloaded("Already downloaded (in archive).")
+
+    if not results and entries:
+        for meta in entries:
+            title = meta.get("title") or "audio"
+            expected = out_path / f"{title}{trim_suffix}.{fmt}"
+            if expected.exists():
+                stat = expected.stat()
+                results.append(
+                    {
+                        "filename": expected.name,
+                        "title": title,
+                        "uploader": meta.get("uploader") or meta.get("channel") or "",
+                        "duration": meta.get("duration") or 0,
+                        "bitrate": 0 if fmt == "wav" else int(quality),
+                        "format": fmt,
+                        "size_bytes": stat.st_size,
+                    }
+                )
+
+    if not results:
+        raise RuntimeError(f"No {fmt.upper()} file was generated. The video may be unavailable.")
+
+    return results
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        video_url = input("Enter YouTube URL: ").strip()
+    else:
+        video_url = sys.argv[1].strip()
+
+    if video_url:
+        def _cli_progress(update: dict[str, Any]) -> None:
+            stage = update.get("stage", "")
+            pct = update.get("percent", 0)
+            title = update.get("title", "")
+            if stage == "downloading":
+                print(
+                    f"\rDownloading {pct:5.1f}%  {update.get('speed', '')}  {title[:48]}",
+                    end="",
+                    flush=True,
+                )
+            elif stage == "converting":
+                print(
+                    f"\rConverting... {title[:48]}                         ",
+                    end="",
+                    flush=True,
+                )
+
+        files = download_mp3(video_url, output_dir="downloads", progress_callback=_cli_progress)
+        print()
+        for item in files:
+            print(
+                f"Saved: downloads{os.sep}{item['filename']} ({_format_bytes(item['size_bytes'])})"
+            )

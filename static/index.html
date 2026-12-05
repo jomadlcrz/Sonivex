@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sonivex — Local YouTube to Audio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script>
+      if (localStorage.getItem("sonivex_theme") === "dark") {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    </script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="site-header">
+        <div class="container header-inner">
+          <a href="/" class="brand" id="brand-home" aria-label="Sonivex home">
+            <span class="brand-bars" aria-hidden="true">
+              <span class="bar b1"></span>
+              <span class="bar b2"></span>
+              <span class="bar b3"></span>
+              <span class="bar b4"></span>
+              <span class="bar b5"></span>
+            </span>
+            <span class="brand-name">Sonivex</span>
+            <span class="brand-tag">Local</span>
+          </a>
+
+          <nav class="header-nav" aria-label="Primary">
+            <a href="#downloads" class="nav-link">Library</a>
+            <button type="button" class="nav-link nav-btn" id="toggle-settings-btn">
+              Settings
+            </button>
+            <button type="button" class="nav-link nav-btn" id="header-open-folder">
+              Open Folder
+            </button>
+            <button
+              type="button"
+              class="nav-link nav-btn theme-btn"
+              id="theme-toggle-btn"
+              title="Toggle Dark Mode"
+              aria-label="Toggle Dark Mode"
+            >
+              <svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              <svg id="theme-icon-sun" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <div class="container">
+          <!-- Status Banner + One-click yt-dlp Updater -->
+          <div class="info-banner" id="status-banner" role="status" aria-live="polite">
+            <div class="banner-left">
+              <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+              <p id="status-banner-text">Checking local converter engine...</p>
+            </div>
+            <button
+              type="button"
+              id="update-ytdlp-btn"
+              class="banner-action-btn"
+              title="Upgrade yt-dlp to the latest release"
+            >
+              Update yt-dlp
+            </button>
+          </div>
+
+          <!-- Collapsible Settings Panel (Custom Save Folder + Clean Titles) -->
+          <section id="settings-panel" class="settings-panel hidden" aria-label="Local Settings">
+            <div class="settings-header">
+              <h2 class="settings-title">Save Settings</h2>
+              <button type="button" id="close-settings-btn" class="icon-btn" aria-label="Close settings">
+                &times;
+              </button>
+            </div>
+
+            <div class="settings-body">
+              <div class="settings-field">
+                <label for="settings-folder">Output folder</label>
+                <div class="folder-input-row">
+                  <input
+                    id="settings-folder"
+                    type="text"
+                    class="settings-input"
+                    placeholder="Path to save audio files"
+                  />
+                  <button type="button" id="browse-folder-btn" class="btn btn-secondary btn-sm">
+                    Browse
+                  </button>
+                </div>
+              </div>
+
+              <div class="settings-toggles-grid">
+                <label class="toggle-chip" title="Remove tags like (Official Music Video) or [Lyrics] from filenames">
+                  <input type="checkbox" id="settings-clean-titles" checked />
+                  <span>Clean filenames</span>
+                </label>
+                <label class="toggle-chip" title="Automatically skip non-music intros, outros, and talking in music videos">
+                  <input type="checkbox" id="settings-sponsorblock" />
+                  <span>SponsorBlock (music)</span>
+                </label>
+                <label class="toggle-chip" title="Normalize volume to a consistent -14 LUFS loudness level">
+                  <input type="checkbox" id="settings-normalize" />
+                  <span>Normalize volume</span>
+                </label>
+                <label class="toggle-chip" title="Skip videos already recorded in your folder archive (great for playlist sync)">
+                  <input type="checkbox" id="settings-skip-duplicates" checked />
+                  <span>Skip duplicates</span>
+                </label>
+              </div>
+
+              <div class="settings-row-split">
+                <div class="settings-field settings-cookie-field">
+                  <label for="settings-cookies">Browser cookies (private / age-restricted)</label>
+                  <select id="settings-cookies" class="settings-select">
+                    <option value="">None (default)</option>
+                    <option value="chrome">Chrome</option>
+                    <option value="edge">Microsoft Edge</option>
+                    <option value="firefox">Firefox</option>
+                    <option value="brave">Brave</option>
+                  </select>
+                </div>
+
+                <div class="settings-archive-box">
+                  <span id="settings-archive-count" class="archive-hint">0 tracked in archive</span>
+                  <button type="button" id="clear-archive-btn" class="btn btn-secondary btn-sm">
+                    Clear Archive
+                  </button>
+                </div>
+              </div>
+
+              <div class="settings-footer-row">
+                <button type="button" id="shutdown-server-btn" class="btn btn-danger-ghost btn-sm" title="Stop the local background server">
+                  Stop Server
+                </button>
+
+                <div class="settings-actions">
+                  <button type="button" id="reset-folder-btn" class="btn btn-secondary btn-sm">
+                    Reset Folder
+                  </button>
+                  <button type="button" id="save-settings-btn" class="btn btn-primary btn-sm">
+                    Save Settings
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2-Column Desktop Workspace Grid -->
+          <div class="workspace-grid">
+            <!-- Left Column: Converter + Live Queue + Bookmarklet -->
+            <div class="workspace-primary">
+              <!-- Converter Card -->
+              <section class="converter-card" aria-label="YouTube to Audio Converter">
+            <form id="convert-form" class="convert-form" autocomplete="off">
+              <div class="input-row" id="single-input-row">
+                <div class="url-field-wrap">
+                  <input
+                    id="youtube-url"
+                    name="youtube-url"
+                    type="text"
+                    class="url-input"
+                    placeholder="Paste YouTube link or search a song name..."
+                    autocomplete="off"
+                    autofocus
+                  />
+                  <button
+                    type="button"
+                    id="paste-btn"
+                    class="paste-btn"
+                    title="Paste from clipboard"
+                  >
+                    Paste
+                  </button>
+                </div>
+                <button type="submit" id="convert-btn" class="btn btn-primary convert-btn">
+                  Convert
+                </button>
+              </div>
+
+              <div class="batch-row hidden" id="batch-input-row">
+                <textarea
+                  id="batch-urls"
+                  class="batch-textarea"
+                  rows="4"
+                  placeholder="Paste one YouTube link per line..."
+                ></textarea>
+                <div class="batch-actions">
+                  <span class="batch-hint" id="batch-count">0 links</span>
+                  <button type="submit" id="batch-convert-btn" class="btn btn-primary batch-submit-btn">
+                    Queue All
+                  </button>
+                </div>
+              </div>
+
+              <!-- Instant Link Preview Card -->
+              <div id="preview-card" class="preview-card hidden" aria-live="polite">
+                <img id="preview-thumb" class="preview-thumb" alt="" />
+                <div class="preview-info">
+                  <div id="preview-title" class="preview-title"></div>
+                  <div id="preview-meta" class="preview-meta"></div>
+                </div>
+                <button type="button" id="preview-close" class="icon-btn" aria-label="Hide preview">
+                  &times;
+                </button>
+              </div>
+
+              <!-- Built-in YouTube Search Results -->
+              <div id="search-results-wrap" class="search-results-wrap hidden" aria-live="polite">
+                <div class="search-results-header">
+                  <span id="search-results-label" class="search-results-label">Search results</span>
+                  <button type="button" id="search-close-btn" class="trim-clear-btn">Close</button>
+                </div>
+                <div id="search-results-list" class="search-results-list"></div>
+              </div>
+
+              <!-- Format & Bitrate Row -->
+              <div class="options-bar">
+                <div class="format-bitrate-wrap">
+                  <div class="bitrate-group" role="radiogroup" aria-label="Audio format">
+                    <span class="options-label">Format</span>
+                    <div class="segmented" id="format-selector">
+                      <button type="button" class="seg-btn active" data-format="mp3">MP3</button>
+                      <button type="button" class="seg-btn" data-format="m4a">M4A</button>
+                      <button type="button" class="seg-btn" data-format="wav">WAV</button>
+                    </div>
+                  </div>
+
+                  <div class="bitrate-group" id="bitrate-group" role="radiogroup" aria-label="Audio bitrate">
+                    <span class="options-label">Bitrate</span>
+                    <div class="segmented" id="bitrate-selector">
+                      <button type="button" class="seg-btn" data-bitrate="128">128k</button>
+                      <button type="button" class="seg-btn" data-bitrate="192">192k</button>
+                      <button type="button" class="seg-btn" data-bitrate="256">256k</button>
+                      <button type="button" class="seg-btn active" data-bitrate="320">320k</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="toggle-group">
+                  <label class="toggle-chip" title="Paste multiple URLs at once">
+                    <input type="checkbox" id="opt-batch" />
+                    <span>Batch</span>
+                  </label>
+                  <label class="toggle-chip" title="Download all videos if a playlist URL is pasted">
+                    <input type="checkbox" id="opt-playlist" />
+                    <span>Playlist</span>
+                  </label>
+                  <label class="toggle-chip" title="Clip audio between start and end timestamps">
+                    <input type="checkbox" id="opt-trim" />
+                    <span>Trim</span>
+                  </label>
+                  <label class="toggle-chip" id="chip-thumbnail" title="Embed YouTube thumbnail as album cover">
+                    <input type="checkbox" id="opt-thumbnail" checked />
+                    <span>Cover art</span>
+                  </label>
+                  <label class="toggle-chip" title="Embed title and artist metadata">
+                    <input type="checkbox" id="opt-metadata" checked />
+                    <span>Metadata</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Optional Start / End Trim Row -->
+              <div class="trim-row hidden" id="trim-row">
+                <div class="trim-field">
+                  <label for="trim-start">From</label>
+                  <input
+                    id="trim-start"
+                    type="text"
+                    class="trim-input"
+                    placeholder="0:00"
+                    inputmode="numeric"
+                  />
+                </div>
+                <span class="trim-sep" aria-hidden="true">to</span>
+                <div class="trim-field">
+                  <label for="trim-end">To</label>
+                  <input
+                    id="trim-end"
+                    type="text"
+                    class="trim-input"
+                    placeholder="3:30 (optional)"
+                    inputmode="numeric"
+                  />
+                </div>
+                <button type="button" id="trim-clear-btn" class="trim-clear-btn">Clear</button>
+              </div>
+
+              <div class="alert alert-error hidden" id="form-error" role="alert"></div>
+            </form>
+          </section>
+
+              <!-- Background Conversion Queue -->
+              <section id="queue-section" class="queue-section hidden" aria-label="Conversion Queue">
+                <div class="section-header">
+                  <div>
+                    <h2 class="section-heading">Queue</h2>
+                    <p class="section-sub" id="queue-summary">Processing in background</p>
+                  </div>
+                  <button type="button" id="clear-queue-btn" class="btn btn-secondary btn-sm hidden">
+                    Clear Finished
+                  </button>
+                </div>
+                <div id="queue-list" class="queue-list"></div>
+              </section>
+
+              <!-- Quick Usage Guide & Browser Bookmarklet -->
+              <section class="guide-section" aria-label="Tips and Bookmarklet">
+                <div class="bookmarklet-box">
+                  <div class="bookmarklet-info">
+                    <strong>One-click Browser Bookmarklet</strong>
+                    <p>
+                      Drag to your bookmarks bar — click it on any YouTube tab to queue that video
+                      instantly.
+                    </p>
+                  </div>
+                  <a id="bookmarklet-link" class="btn btn-primary btn-sm bookmarklet-btn" href="#">
+                    Send to Sonivex
+                  </a>
+                </div>
+              </section>
+            </div>
+
+            <!-- Right Column: Local Saved Audio Library -->
+            <aside id="downloads" class="workspace-library" aria-label="Saved Audio Library">
+              <div class="library-panel">
+                <div class="section-header library-panel-header">
+                  <div>
+                    <h2 class="section-heading">Saved Audio</h2>
+                    <p class="section-sub" id="library-summary">Loading saved files...</p>
+                  </div>
+                  <div class="library-header-actions">
+                    <a id="download-zip-btn" class="btn btn-secondary btn-sm hidden" href="/api/files-zip" download title="Download all matching tracks as ZIP">
+                      ZIP
+                    </a>
+                    <button type="button" id="open-folder-btn" class="btn btn-secondary btn-sm">
+                      Open Folder
+                    </button>
+                  </div>
+                </div>
+
+                <div id="library-search-wrap" class="library-search-wrap hidden">
+                  <input
+                    id="library-search"
+                    type="search"
+                    class="library-search-input"
+                    placeholder="Filter saved tracks by name..."
+                    autocomplete="off"
+                  />
+                </div>
+
+                <div id="library-list" class="library-list"></div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </main>
+
+      <!-- Sticky Bottom Mini-Player -->
+      <div id="library-player-bar" class="sticky-player hidden" role="region" aria-label="Audio Preview Player">
+        <div class="container sticky-player-inner">
+          <div class="sticky-player-meta">
+            <span class="sticky-player-label">Now Playing</span>
+            <span id="library-player-title" class="library-player-title"></span>
+          </div>
+          <audio id="library-audio" class="inline-audio sticky-audio" controls></audio>
+          <button type="button" id="library-player-close" class="icon-btn" aria-label="Close player">
+            &times;
+          </button>
+        </div>
+      </div>
+
+      <footer class="site-footer">
+        <div class="container footer-inner">
+          <p class="footer-copy">Sonivex Local &mdash; Python, yt-dlp &amp; FFmpeg</p>
+          <p class="footer-note">Only download audio you have rights or permission to save offline.</p>
+        </div>
+      </footer>
+    </div>
+
+    <!-- Live Toast Notifications -->
+    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

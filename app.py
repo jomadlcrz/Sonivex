@@ -1,0 +1,851 @@
+"""Local FastAPI web application for converting YouTube videos to MP3 / M4A / WAV."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.metadata
+import io
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from yt_to_mp3 import (
+    ALLOWED_BITRATES,
+    ALLOWED_COOKIE_BROWSERS,
+    ALLOWED_FORMATS,
+    ARCHIVE_FILENAME,
+    AUDIO_EXTENSIONS,
+    AlreadyDownloaded,
+    ConversionCancelled,
+    download_mp3,
+    get_ffmpeg_path,
+    get_ytdlp_version,
+    is_valid_youtube_url,
+    parse_timestamp,
+    preview_youtube_url,
+    search_youtube,
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+DEFAULT_DOWNLOADS_DIR = BASE_DIR / "downloads"
+SETTINGS_FILE = BASE_DIR / "settings.json"
+DEFAULT_DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+MIME_BY_EXT = {
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+}
+_INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+app = FastAPI(title="Sonivex Local — YouTube to Audio", version="1.2.0")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _load_settings() -> dict[str, Any]:
+    defaults: dict[str, Any] = {
+        "output_dir": str(DEFAULT_DOWNLOADS_DIR),
+        "clean_titles": True,
+        "sponsorblock_music": False,
+        "normalize_audio": False,
+        "skip_duplicates": True,
+        "cookies_browser": "",
+    }
+    if not SETTINGS_FILE.exists():
+        return defaults
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        out = str(data.get("output_dir") or "").strip()
+        if out:
+            defaults["output_dir"] = out
+        for key in ("clean_titles", "sponsorblock_music", "normalize_audio", "skip_duplicates"):
+            if key in data:
+                defaults[key] = bool(data[key])
+        browser = str(data.get("cookies_browser") or "").strip().lower()
+        if browser in ALLOWED_COOKIE_BROWSERS:
+            defaults["cookies_browser"] = browser
+    except Exception:
+        pass
+    return defaults
+
+
+def _save_settings(settings: dict[str, Any]) -> None:
+    SETTINGS_FILE.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+
+_settings_lock = threading.RLock()
+_settings: dict[str, Any] = _load_settings()
+
+
+def _get_output_dir() -> Path:
+    with _settings_lock:
+        raw = str(_settings.get("output_dir") or DEFAULT_DOWNLOADS_DIR)
+    path = Path(raw).expanduser().resolve()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+class ConvertRequest(BaseModel):
+    url: str | None = None
+    urls: list[str] = Field(default_factory=list)
+    bitrate: str = "320"
+    audio_format: str = "mp3"
+    embed_metadata: bool = True
+    embed_thumbnail: bool = True
+    clean_titles: bool | None = None
+    sponsorblock_music: bool | None = None
+    normalize_audio: bool | None = None
+    skip_duplicates: bool | None = None
+    allow_playlist: bool = False
+    start_time: str | None = None
+    end_time: str | None = None
+
+
+class SettingsRequest(BaseModel):
+    output_dir: str | None = None
+    clean_titles: bool | None = None
+    sponsorblock_music: bool | None = None
+    normalize_audio: bool | None = None
+    skip_duplicates: bool | None = None
+    cookies_browser: str | None = None
+
+
+class RenameRequest(BaseModel):
+    new_name: str
+
+
+@dataclass
+class ConversionJob:
+    job_id: str
+    url: str
+    bitrate: str
+    audio_format: str
+    embed_metadata: bool
+    embed_thumbnail: bool
+    clean_titles: bool
+    sponsorblock_music: bool
+    normalize_audio: bool
+    skip_duplicates: bool
+    cookies_browser: str
+    allow_playlist: bool
+    output_dir: str
+    start_time: str | None = None
+    end_time: str | None = None
+    status: str = "queued"  # queued | running | completed | skipped | error | cancelled
+    stage: str = "queued"
+    percent: float = 0.0
+    speed: str = ""
+    eta: str = ""
+    title: str = ""
+    current_index: int = 1
+    total_items: int = 1
+    results: list[dict[str, Any]] = field(default_factory=list)
+    error: str = ""
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "url": self.url,
+            "bitrate": self.bitrate,
+            "audio_format": self.audio_format,
+            "start_time": self.start_time or "",
+            "end_time": self.end_time or "",
+            "status": self.status,
+            "stage": self.stage,
+            "percent": self.percent,
+            "speed": self.speed,
+            "eta": self.eta,
+            "title": self.title,
+            "current_index": self.current_index,
+            "total_items": self.total_items,
+            "results": self.results,
+            "error": self.error,
+            "created_at": self.created_at,
+        }
+
+
+_jobs: dict[str, ConversionJob] = {}
+_job_order: list[str] = []
+_jobs_lock = threading.Lock()
+_queue_version = 0
+_work_queue: queue.Queue[str] = queue.Queue()
+_update_lock = threading.Lock()
+
+
+def _bump_queue_version() -> None:
+    global _queue_version
+    _queue_version += 1
+
+
+def _queue_snapshot() -> dict[str, Any]:
+    with _jobs_lock:
+        items = [_jobs[jid].snapshot() for jid in reversed(_job_order) if jid in _jobs]
+        active_count = sum(1 for item in items if item["status"] in ("queued", "running"))
+    return {
+        "jobs": items,
+        "active_count": active_count,
+    }
+
+
+def _execute_job(job: ConversionJob) -> None:
+    if job.cancel_event.is_set():
+        with _jobs_lock:
+            job.status = "cancelled"
+            job.stage = "cancelled"
+            job.error = "Cancelled before starting."
+            job.updated_at = time.time()
+            _bump_queue_version()
+        return
+
+    with _jobs_lock:
+        job.status = "running"
+        job.stage = "fetching"
+        job.updated_at = time.time()
+        _bump_queue_version()
+
+    try:
+        def on_progress(update: dict[str, Any]) -> None:
+            with _jobs_lock:
+                job.stage = str(update.get("stage") or "downloading")
+                job.percent = float(update.get("percent") or 0.0)
+                job.speed = str(update.get("speed") or "")
+                job.eta = str(update.get("eta") or "")
+                if update.get("title"):
+                    job.title = str(update["title"])
+                job.current_index = int(update.get("current_index") or 1)
+                job.total_items = int(update.get("total_items") or 1)
+                job.updated_at = time.time()
+                _bump_queue_version()
+
+        files = download_mp3(
+            url=job.url,
+            output_dir=job.output_dir,
+            bitrate=job.bitrate,
+            audio_format=job.audio_format,
+            embed_metadata=job.embed_metadata,
+            embed_thumbnail=job.embed_thumbnail,
+            clean_titles=job.clean_titles,
+            sponsorblock_music=job.sponsorblock_music,
+            normalize_audio=job.normalize_audio,
+            skip_duplicates=job.skip_duplicates,
+            cookies_browser=job.cookies_browser,
+            allow_playlist=job.allow_playlist,
+            start_time=job.start_time,
+            end_time=job.end_time,
+            progress_callback=on_progress,
+            cancel_event=job.cancel_event,
+        )
+
+        with _jobs_lock:
+            job.results = files
+            if files and not job.title:
+                job.title = str(files[0].get("title") or "")
+            job.stage = "done"
+            job.percent = 100.0
+            job.speed = ""
+            job.eta = ""
+            job.status = "completed"
+    except AlreadyDownloaded as exc:
+        with _jobs_lock:
+            job.status = "skipped"
+            job.stage = "skipped"
+            job.percent = 100.0
+            job.speed = ""
+            job.eta = ""
+            job.error = str(exc)
+    except ConversionCancelled:
+        with _jobs_lock:
+            job.status = "cancelled"
+            job.stage = "cancelled"
+            job.error = "Conversion cancelled."
+    except Exception as exc:
+        raw_msg = str(exc).strip()
+        if raw_msg.startswith("ERROR:"):
+            raw_msg = raw_msg[len("ERROR:") :].strip()
+        with _jobs_lock:
+            job.status = "error"
+            job.stage = "error"
+            job.error = raw_msg or "Failed to convert this video."
+    finally:
+        with _jobs_lock:
+            job.updated_at = time.time()
+            _bump_queue_version()
+
+
+def _queue_worker_loop() -> None:
+    while True:
+        job_id = _work_queue.get()
+        try:
+            with _jobs_lock:
+                job = _jobs.get(job_id)
+            if job is not None:
+                _execute_job(job)
+        finally:
+            _work_queue.task_done()
+
+
+_worker_thread = threading.Thread(target=_queue_worker_loop, daemon=True)
+_worker_thread.start()
+
+
+def _resolve_download_file(filename: str) -> Path:
+    """Resolve a filename safely within current output_dir, blocking path traversal."""
+    out_dir = _get_output_dir()
+    if not filename or "/" in filename or "\\" in filename or filename in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    candidate = (out_dir / filename).resolve()
+    if candidate.parent != out_dir.resolve():
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="File not found.")
+    return candidate
+
+
+def _read_audio_info(path: Path) -> tuple[float, int]:
+    """Return (duration_seconds, bitrate_kbps) using mutagen for MP3/M4A/WAV."""
+    try:
+        import mutagen  # type: ignore[import-untyped]
+
+        audio = mutagen.File(str(path))
+        if audio and audio.info:
+            duration = float(getattr(audio.info, "length", 0.0) or 0.0)
+            bitrate_raw = getattr(audio.info, "bitrate", 0) or 0
+            bitrate = int(round(bitrate_raw / 1000)) if bitrate_raw else 0
+            return duration, bitrate
+    except Exception:
+        pass
+    return 0.0, 0
+
+
+def _installed_ytdlp_version() -> str:
+    try:
+        return importlib.metadata.version("yt-dlp")
+    except Exception:
+        return get_ytdlp_version()
+
+
+@app.get("/")
+def serve_index() -> FileResponse:
+    index_file = STATIC_DIR / "index.html"
+    if not index_file.exists():
+        raise HTTPException(status_code=500, detail="Frontend assets missing.")
+    return FileResponse(str(index_file))
+
+
+@app.get("/api/health")
+def health_check() -> dict[str, Any]:
+    system_ffmpeg = shutil.which("ffmpeg")
+    ffmpeg_path = get_ffmpeg_path()
+    source = "system" if system_ffmpeg else ("bundled" if ffmpeg_path else "missing")
+    with _settings_lock:
+        clean_titles = bool(_settings.get("clean_titles", True))
+    return {
+        "status": "ok",
+        "ffmpeg": bool(ffmpeg_path),
+        "ffmpeg_source": source,
+        "ytdlp_version": _installed_ytdlp_version(),
+        "downloads_dir": str(_get_output_dir()),
+        "clean_titles": clean_titles,
+    }
+
+
+def _archive_count() -> int:
+    archive = _get_output_dir() / ARCHIVE_FILENAME
+    if not archive.exists():
+        return 0
+    try:
+        return sum(1 for line in archive.read_text(encoding="utf-8").splitlines() if line.strip())
+    except Exception:
+        return 0
+
+
+@app.get("/api/settings")
+def get_settings() -> dict[str, Any]:
+    with _settings_lock:
+        return {
+            "output_dir": str(_get_output_dir()),
+            "default_dir": str(DEFAULT_DOWNLOADS_DIR),
+            "clean_titles": bool(_settings.get("clean_titles", True)),
+            "sponsorblock_music": bool(_settings.get("sponsorblock_music", False)),
+            "normalize_audio": bool(_settings.get("normalize_audio", False)),
+            "skip_duplicates": bool(_settings.get("skip_duplicates", True)),
+            "cookies_browser": str(_settings.get("cookies_browser", "")),
+            "archive_count": _archive_count(),
+        }
+
+
+@app.post("/api/settings")
+def update_settings(payload: SettingsRequest) -> dict[str, Any]:
+    with _settings_lock:
+        if payload.output_dir is not None:
+            raw = payload.output_dir.strip()
+            target = DEFAULT_DOWNLOADS_DIR if not raw else Path(raw).expanduser().resolve()
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"Cannot use folder '{raw}': {exc}"
+                ) from exc
+            _settings["output_dir"] = str(target)
+
+        for key in ("clean_titles", "sponsorblock_music", "normalize_audio", "skip_duplicates"):
+            val = getattr(payload, key)
+            if val is not None:
+                _settings[key] = bool(val)
+
+        if payload.cookies_browser is not None:
+            b = payload.cookies_browser.strip().lower()
+            if b not in ALLOWED_COOKIE_BROWSERS:
+                raise HTTPException(status_code=400, detail="Unsupported browser for cookies.")
+            _settings["cookies_browser"] = b
+
+        _save_settings(_settings)
+        return get_settings()
+
+
+@app.post("/api/clear-archive")
+def clear_archive() -> dict[str, int]:
+    archive = _get_output_dir() / ARCHIVE_FILENAME
+    count = _archive_count()
+    if archive.exists():
+        archive.unlink()
+    return {"cleared": count}
+
+
+@app.post("/api/shutdown")
+def shutdown_server() -> dict[str, str]:
+    def _exit_soon() -> None:
+        time.sleep(0.35)
+        os._exit(0)
+
+    threading.Thread(target=_exit_soon, daemon=True).start()
+    return {"status": "shutting_down"}
+
+
+@app.post("/api/pick-folder")
+def pick_folder() -> dict[str, str]:
+    """Open a native OS folder picker dialog and return the chosen directory."""
+    initial = str(_get_output_dir())
+    try:
+        if sys.platform == "win32":
+            escaped = initial.replace("'", "''")
+            ps_script = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$owner = New-Object System.Windows.Forms.Form; "
+                "$owner.TopMost = $true; "
+                "$owner.StartPosition = 'CenterScreen'; "
+                "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                "$dlg.Description = 'Choose Save Folder for Sonivex Local'; "
+                "$dlg.ShowNewFolderButton = $true; "
+                f"if (Test-Path -LiteralPath '{escaped}') {{ $dlg.SelectedPath = '{escaped}' }}; "
+                "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { "
+                "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+                "  Write-Output $dlg.SelectedPath "
+                "}; "
+                "$owner.Dispose()"
+            )
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=120,
+                creationflags=creationflags,
+            )
+        else:
+            py_script = (
+                "import tkinter as tk; from tkinter import filedialog; "
+                "root = tk.Tk(); root.withdraw(); root.attributes('-topmost', True); "
+                f"path = filedialog.askdirectory(initialdir={initial!r}, title='Choose Save Folder'); "
+                "print(path or '')"
+            )
+            proc = subprocess.run(
+                [sys.executable, "-c", py_script],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+
+        if proc.returncode != 0:
+            err = (proc.stderr or "Folder picker exited with an error.").strip()
+            raise HTTPException(status_code=500, detail=err)
+
+        chosen = (proc.stdout or "").strip()
+        return {"output_dir": chosen}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Folder picker failed: {exc}") from exc
+
+
+@app.get("/api/search")
+def search_endpoint(
+    q: str = Query(min_length=1, max_length=200),
+    limit: int = Query(default=5, ge=1, le=8),
+) -> dict[str, Any]:
+    with _settings_lock:
+        browser = str(_settings.get("cookies_browser", ""))
+    try:
+        results = search_youtube(q, limit=limit, cookies_browser=browser)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Search failed: {exc}") from exc
+    return {"query": q, "results": results}
+
+
+@app.get("/api/preview")
+def preview_endpoint(url: str = Query(min_length=5)) -> dict[str, Any]:
+    if not is_valid_youtube_url(url):
+        raise HTTPException(status_code=400, detail="Enter a valid YouTube URL.")
+    with _settings_lock:
+        browser = str(_settings.get("cookies_browser", ""))
+    try:
+        return preview_youtube_url(url, cookies_browser=browser)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/update-ytdlp")
+def update_ytdlp() -> dict[str, Any]:
+    if not _update_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="yt-dlp update is already in progress.")
+    try:
+        before = _installed_ytdlp_version()
+        proc = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "pip upgrade failed").strip().splitlines()
+            raise HTTPException(
+                status_code=500,
+                detail=err[-1] if err else "Failed to update yt-dlp.",
+            )
+        after = _installed_ytdlp_version()
+        updated = before != after
+        return {
+            "status": "updated" if updated else "up_to_date",
+            "before": before,
+            "after": after,
+            "restart_recommended": updated,
+        }
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail="Update timed out.") from exc
+    finally:
+        _update_lock.release()
+
+
+@app.post("/api/convert")
+def enqueue_conversion(payload: ConvertRequest) -> dict[str, Any]:
+    raw_urls: list[str] = []
+    if payload.urls:
+        raw_urls.extend(payload.urls)
+    elif payload.url:
+        raw_urls.append(payload.url)
+
+    cleaned_urls = [u.strip() for u in raw_urls if u and u.strip()]
+    if not cleaned_urls:
+        raise HTTPException(status_code=400, detail="Enter a YouTube URL.")
+
+    invalid = [u for u in cleaned_urls if not is_valid_youtube_url(u)]
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid YouTube video or playlist URL.",
+        )
+
+    try:
+        start_sec = parse_timestamp(payload.start_time)
+        end_sec = parse_timestamp(payload.end_time)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if start_sec is not None and end_sec is not None and end_sec <= start_sec:
+        raise HTTPException(status_code=400, detail="End time must be greater than start time.")
+
+    bitrate = payload.bitrate if payload.bitrate in ALLOWED_BITRATES else "320"
+    fmt = payload.audio_format.lower() if payload.audio_format.lower() in ALLOWED_FORMATS else "mp3"
+    output_dir = str(_get_output_dir())
+    with _settings_lock:
+        clean_titles = (
+            bool(_settings.get("clean_titles", True))
+            if payload.clean_titles is None
+            else bool(payload.clean_titles)
+        )
+        sponsorblock_music = (
+            bool(_settings.get("sponsorblock_music", False))
+            if payload.sponsorblock_music is None
+            else bool(payload.sponsorblock_music)
+        )
+        normalize_audio = (
+            bool(_settings.get("normalize_audio", False))
+            if payload.normalize_audio is None
+            else bool(payload.normalize_audio)
+        )
+        skip_duplicates = (
+            bool(_settings.get("skip_duplicates", True))
+            if payload.skip_duplicates is None
+            else bool(payload.skip_duplicates)
+        )
+        cookies_browser = str(_settings.get("cookies_browser", ""))
+
+    created: list[dict[str, Any]] = []
+    with _jobs_lock:
+        for url in cleaned_urls:
+            job_id = uuid.uuid4().hex[:12]
+            job = ConversionJob(
+                job_id=job_id,
+                url=url,
+                bitrate=bitrate,
+                audio_format=fmt,
+                embed_metadata=payload.embed_metadata,
+                embed_thumbnail=payload.embed_thumbnail,
+                clean_titles=clean_titles,
+                sponsorblock_music=sponsorblock_music,
+                normalize_audio=normalize_audio,
+                skip_duplicates=skip_duplicates,
+                cookies_browser=cookies_browser,
+                allow_playlist=payload.allow_playlist,
+                output_dir=output_dir,
+                start_time=(payload.start_time or "").strip() or None,
+                end_time=(payload.end_time or "").strip() or None,
+            )
+            _jobs[job_id] = job
+            _job_order.append(job_id)
+            _work_queue.put(job_id)
+            created.append(job.snapshot())
+
+        if len(_job_order) > 40:
+            removable = [
+                jid
+                for jid in _job_order
+                if jid in _jobs and _jobs[jid].status in ("completed", "error", "cancelled")
+            ]
+            for old_id in removable[: max(0, len(_job_order) - 40)]:
+                _jobs.pop(old_id, None)
+                if old_id in _job_order:
+                    _job_order.remove(old_id)
+
+        _bump_queue_version()
+
+    return {"jobs": created, "job_id": created[0]["job_id"]}
+
+
+@app.get("/api/queue")
+def get_queue() -> dict[str, Any]:
+    return _queue_snapshot()
+
+
+@app.get("/api/queue/events")
+async def stream_queue_events() -> StreamingResponse:
+    async def event_generator():
+        last_version = -1
+        last_ping = time.monotonic()
+        while True:
+            if _queue_version != last_version:
+                last_version = _queue_version
+                last_ping = time.monotonic()
+                yield f"data: {json.dumps(_queue_snapshot())}\n\n"
+            elif time.monotonic() - last_ping >= 10.0:
+                last_ping = time.monotonic()
+                yield ": ping\n\n"
+            await asyncio.sleep(0.15)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> dict[str, str]:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Conversion job not found.")
+        job.cancel_event.set()
+        if job.status == "queued":
+            job.status = "cancelled"
+            job.stage = "cancelled"
+            job.error = "Cancelled."
+            job.updated_at = time.time()
+            _bump_queue_version()
+    return {"status": "cancelling"}
+
+
+@app.delete("/api/jobs/{job_id}")
+def remove_job(job_id: str) -> dict[str, str]:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if job.status in ("queued", "running"):
+            raise HTTPException(status_code=400, detail="Cancel the active job first.")
+        _jobs.pop(job_id, None)
+        if job_id in _job_order:
+            _job_order.remove(job_id)
+        _bump_queue_version()
+    return {"removed": job_id}
+
+
+@app.post("/api/queue/clear")
+def clear_finished_jobs() -> dict[str, int]:
+    removed = 0
+    with _jobs_lock:
+        keep: list[str] = []
+        for jid in _job_order:
+            job = _jobs.get(jid)
+            if job and job.status in ("queued", "running"):
+                keep.append(jid)
+            else:
+                _jobs.pop(jid, None)
+                removed += 1
+        _job_order[:] = keep
+        _bump_queue_version()
+    return {"removed": removed}
+
+
+@app.get("/api/files")
+def list_files() -> dict[str, Any]:
+    out_dir = _get_output_dir()
+    files: list[dict[str, Any]] = []
+    if out_dir.exists():
+        audio_files = sorted(
+            (p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for path in audio_files:
+            stat = path.stat()
+            duration, bitrate = _read_audio_info(path)
+            ext = path.suffix.lower().lstrip(".")
+            files.append(
+                {
+                    "filename": path.name,
+                    "title": path.stem,
+                    "format": ext,
+                    "size_bytes": stat.st_size,
+                    "modified_at": stat.st_mtime,
+                    "duration": round(duration, 1),
+                    "bitrate": bitrate,
+                    "url": f"/api/files/{quote(path.name)}",
+                    "download_url": f"/api/files/{quote(path.name)}?download=1",
+                }
+            )
+    return {"files": files, "downloads_dir": str(out_dir)}
+
+
+@app.get("/api/files-zip")
+def download_files_zip(q: str = Query(default="")) -> StreamingResponse:
+    out_dir = _get_output_dir()
+    filter_text = q.strip().lower()
+    audio_files = sorted(
+        (p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if filter_text:
+        audio_files = [p for p in audio_files if filter_text in p.name.lower()]
+    if not audio_files:
+        raise HTTPException(status_code=404, detail="No matching audio files to zip.")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
+        for path in audio_files:
+            zf.write(path, arcname=path.name)
+    buf.seek(0)
+
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="sonivex-audio.zip"'},
+    )
+
+
+@app.get("/api/files/{filename}")
+def get_file(filename: str, download: int = Query(default=0)) -> FileResponse:
+    path = _resolve_download_file(filename)
+    mime = MIME_BY_EXT.get(path.suffix.lower(), "application/octet-stream")
+    if download:
+        return FileResponse(str(path), media_type=mime, filename=path.name)
+    return FileResponse(str(path), media_type=mime)
+
+
+@app.patch("/api/files/{filename}")
+def rename_file(filename: str, payload: RenameRequest) -> dict[str, str]:
+    path = _resolve_download_file(filename)
+    new_stem = _INVALID_NAME_CHARS.sub("", payload.new_name.strip()).strip(" .")
+    if not new_stem:
+        raise HTTPException(status_code=400, detail="Enter a valid filename.")
+    # Strip duplicate extension if user typed it
+    if new_stem.lower().endswith(path.suffix.lower()):
+        new_stem = new_stem[: -len(path.suffix)].strip()
+    if not new_stem:
+        raise HTTPException(status_code=400, detail="Enter a valid filename.")
+
+    target = path.with_name(f"{new_stem}{path.suffix}")
+    if target.resolve() == path.resolve():
+        return {"filename": path.name, "title": path.stem}
+    if target.exists():
+        raise HTTPException(status_code=409, detail="A file with that name already exists.")
+
+    path.rename(target)
+    return {"filename": target.name, "title": target.stem}
+
+
+@app.delete("/api/files/{filename}")
+def delete_file(filename: str) -> dict[str, str]:
+    path = _resolve_download_file(filename)
+    path.unlink()
+    return {"deleted": filename}
+
+
+@app.post("/api/open-folder")
+def open_downloads_folder() -> dict[str, str]:
+    target = str(_get_output_dir())
+    try:
+        if sys.platform == "win32":
+            os.startfile(target)  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", target])
+        else:
+            subprocess.Popen(["xdg-open", target])
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not open folder: {exc}") from exc
+    return {"opened": target}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.environ.get("PORT", "8000"))
+    print(f"Sonivex Local running at http://127.0.0.1:{port}")
+    uvicorn.run("app:app", host="127.0.0.1", port=port, reload=False)
