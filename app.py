@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from ai_agent import run_ai_agent
 from yt_to_mp3 import (
     ALLOWED_BITRATES,
     ALLOWED_COOKIE_BROWSERS,
@@ -73,6 +74,10 @@ def _load_settings() -> dict[str, Any]:
         "normalize_audio": False,
         "skip_duplicates": True,
         "cookies_browser": "",
+        "ai_provider": "gemini",
+        "ai_api_key": "",
+        "ai_model": "gemini-2.5-flash",
+        "ai_ollama_url": "http://127.0.0.1:11434",
     }
     if not SETTINGS_FILE.exists():
         return defaults
@@ -93,6 +98,15 @@ def _load_settings() -> dict[str, Any]:
         browser = str(data.get("cookies_browser") or "").strip().lower()
         if browser in ALLOWED_COOKIE_BROWSERS:
             defaults["cookies_browser"] = browser
+        prov = str(data.get("ai_provider") or "").strip().lower()
+        if prov in ("gemini", "ollama"):
+            defaults["ai_provider"] = prov
+        if isinstance(data.get("ai_api_key"), str):
+            defaults["ai_api_key"] = data["ai_api_key"].strip()
+        if isinstance(data.get("ai_model"), str) and data["ai_model"].strip():
+            defaults["ai_model"] = data["ai_model"].strip()
+        if isinstance(data.get("ai_ollama_url"), str) and data["ai_ollama_url"].strip():
+            defaults["ai_ollama_url"] = data["ai_ollama_url"].strip()
     except Exception:
         pass
     return defaults
@@ -139,6 +153,18 @@ class SettingsRequest(BaseModel):
     normalize_audio: bool | None = None
     skip_duplicates: bool | None = None
     cookies_browser: str | None = None
+    ai_provider: str | None = None
+    ai_api_key: str | None = None
+    ai_model: str | None = None
+    ai_ollama_url: str | None = None
+
+
+class AiRunRequest(BaseModel):
+    prompt: str
+    bitrate: str = "320"
+    audio_format: str = "mp3"
+    embed_metadata: bool = True
+    embed_thumbnail: bool = True
 
 
 class RenameRequest(BaseModel):
@@ -398,6 +424,7 @@ def _archive_count() -> int:
 @app.get("/api/settings")
 def get_settings() -> dict[str, Any]:
     with _settings_lock:
+        has_key = bool(str(_settings.get("ai_api_key") or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip())
         return {
             "output_dir": str(_get_output_dir()),
             "default_dir": str(DEFAULT_DOWNLOADS_DIR),
@@ -408,6 +435,10 @@ def get_settings() -> dict[str, Any]:
             "skip_duplicates": bool(_settings.get("skip_duplicates", True)),
             "cookies_browser": str(_settings.get("cookies_browser", "")),
             "archive_count": _archive_count(),
+            "ai_provider": str(_settings.get("ai_provider", "gemini")),
+            "ai_has_key": has_key,
+            "ai_model": str(_settings.get("ai_model", "gemini-2.5-flash")),
+            "ai_ollama_url": str(_settings.get("ai_ollama_url", "http://127.0.0.1:11434")),
         }
 
 
@@ -442,8 +473,84 @@ def update_settings(payload: SettingsRequest) -> dict[str, Any]:
                 raise HTTPException(status_code=400, detail="Unsupported browser for cookies.")
             _settings["cookies_browser"] = b
 
+        if payload.ai_provider is not None:
+            p = payload.ai_provider.strip().lower()
+            if p not in ("gemini", "ollama"):
+                raise HTTPException(status_code=400, detail="Unsupported AI provider.")
+            _settings["ai_provider"] = p
+
+        if payload.ai_api_key is not None and payload.ai_api_key.strip() != "":
+            _settings["ai_api_key"] = payload.ai_api_key.strip()
+
+        if payload.ai_model is not None and payload.ai_model.strip() != "":
+            _settings["ai_model"] = payload.ai_model.strip()
+
+        if payload.ai_ollama_url is not None and payload.ai_ollama_url.strip() != "":
+            _settings["ai_ollama_url"] = payload.ai_ollama_url.strip()
+
         _save_settings(_settings)
         return get_settings()
+
+
+@app.post("/api/ai/run")
+def run_ai_dj(payload: AiRunRequest) -> dict[str, Any]:
+    with _settings_lock:
+        provider = str(_settings.get("ai_provider", "gemini"))
+        api_key = str(_settings.get("ai_api_key", ""))
+        model = str(_settings.get("ai_model", "gemini-2.5-flash"))
+        ollama_url = str(_settings.get("ai_ollama_url", "http://127.0.0.1:11434"))
+        cookies_browser = str(_settings.get("cookies_browser", ""))
+        clean_titles = bool(_settings.get("clean_titles", True))
+        dvd_safe_names = bool(_settings.get("dvd_safe_names", False))
+        sponsorblock_music = bool(_settings.get("sponsorblock_music", False))
+        normalize_audio = bool(_settings.get("normalize_audio", False))
+        skip_duplicates = bool(_settings.get("skip_duplicates", True))
+
+    out_dir = _get_output_dir()
+    bitrate = payload.bitrate if payload.bitrate in ALLOWED_BITRATES else "320"
+    fmt = payload.audio_format.lower() if payload.audio_format.lower() in ALLOWED_FORMATS else "mp3"
+
+    def _enqueue_one(url: str) -> dict[str, Any]:
+        with _jobs_lock:
+            job_id = uuid.uuid4().hex[:12]
+            job = ConversionJob(
+                job_id=job_id,
+                url=url,
+                bitrate=bitrate,
+                audio_format=fmt,
+                embed_metadata=payload.embed_metadata,
+                embed_thumbnail=payload.embed_thumbnail,
+                clean_titles=clean_titles,
+                dvd_safe_names=dvd_safe_names,
+                sponsorblock_music=sponsorblock_music,
+                normalize_audio=normalize_audio,
+                skip_duplicates=skip_duplicates,
+                cookies_browser=cookies_browser,
+                allow_playlist=False,
+                output_dir=str(out_dir),
+            )
+            _jobs[job_id] = job
+            _job_order.append(job_id)
+            _work_queue.put(job_id)
+            _bump_queue_version()
+            return job.snapshot()
+
+    try:
+        return run_ai_agent(
+            prompt=payload.prompt,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            ollama_url=ollama_url,
+            output_dir=out_dir,
+            enqueue_fn=_enqueue_one,
+            cookies_browser=cookies_browser,
+            dvd_safe_names=dvd_safe_names,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/api/clear-archive")

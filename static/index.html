@@ -141,6 +141,50 @@
                 </div>
               </div>
 
+              <!-- AI Assistant Settings -->
+              <div class="settings-divider"></div>
+              <div class="settings-ai-section">
+                <div class="settings-row-split">
+                  <div class="settings-field">
+                    <label for="settings-ai-provider">AI DJ Provider</label>
+                    <select id="settings-ai-provider" class="settings-select">
+                      <option value="gemini">Google Gemini API</option>
+                      <option value="ollama">Local Ollama (Offline)</option>
+                    </select>
+                  </div>
+                  <div class="settings-field settings-cookie-field">
+                    <label for="settings-ai-model">Model</label>
+                    <input
+                      id="settings-ai-model"
+                      type="text"
+                      class="settings-input"
+                      placeholder="gemini-2.5-flash"
+                    />
+                  </div>
+                </div>
+
+                <div class="settings-field" id="settings-ai-key-wrap">
+                  <label for="settings-ai-key">Gemini API Key <span id="settings-ai-key-status" class="archive-hint"></span></label>
+                  <input
+                    id="settings-ai-key"
+                    type="password"
+                    class="settings-input"
+                    placeholder="Paste key from aistudio.google.com (leave blank to keep saved)"
+                    autocomplete="off"
+                  />
+                </div>
+
+                <div class="settings-field hidden" id="settings-ollama-url-wrap">
+                  <label for="settings-ollama-url">Ollama URL</label>
+                  <input
+                    id="settings-ollama-url"
+                    type="text"
+                    class="settings-input"
+                    placeholder="http://127.0.0.1:11434"
+                  />
+                </div>
+              </div>
+
               <div class="settings-footer-row">
                 <button type="button" id="shutdown-server-btn" class="btn btn-danger-ghost btn-sm" title="Stop the local background server">
                   Stop Server
@@ -302,6 +346,49 @@
               <div class="alert alert-error hidden" id="form-error" role="alert"></div>
             </form>
           </section>
+
+              <!-- AI DJ Agent Card -->
+              <section class="ai-card" aria-label="AI DJ Assistant">
+                <div class="ai-card-header">
+                  <div class="ai-title-wrap">
+                    <span class="ai-badge">AI DJ</span>
+                    <span class="ai-sub">Build playlists, pick best audio, or organize your library</span>
+                  </div>
+                  <button type="button" id="ai-setup-btn" class="trim-clear-btn">Configure</button>
+                </div>
+
+                <form id="ai-form" class="ai-form" autocomplete="off">
+                  <input
+                    id="ai-prompt"
+                    type="text"
+                    class="ai-input"
+                    placeholder="e.g. Queue 5 classic 80s soft rock ballads I don't have yet..."
+                  />
+                  <button type="submit" id="ai-run-btn" class="btn btn-primary btn-sm ai-run-btn">
+                    Ask AI
+                  </button>
+                </form>
+
+                <div class="ai-chips" id="ai-chips">
+                  <button type="button" class="ai-chip" data-prompt="Build a 5-song 80s soft rock ballad playlist (like Phil Collins & Air Supply), skip anything already in my library, and queue the best studio audio.">
+                    5-song 80s ballads
+                  </button>
+                  <button type="button" class="ai-chip" data-prompt="Build a 5-song classic OPM love song playlist, skip duplicates, and queue the best studio audio.">
+                    5-song OPM classics
+                  </button>
+                  <button type="button" class="ai-chip" data-prompt="Inspect my saved library, fix messy ID3 Artist/Title tags, and clean filenames.">
+                    Fix tags &amp; names
+                  </button>
+                  <button type="button" class="ai-chip" data-prompt="Organize my saved tracks into clean genre folders (like OPM, 80s Ballads, Pop, Rock) for my DVD player.">
+                    Sort into folders
+                  </button>
+                </div>
+
+                <div id="ai-response" class="ai-response hidden" role="status" aria-live="polite">
+                  <div id="ai-reply-text" class="ai-reply-text"></div>
+                  <ul id="ai-steps-list" class="ai-steps-list hidden"></ul>
+                </div>
+              </section>
 
               <!-- Background Conversion Queue -->
               <section id="queue-section" class="queue-section hidden" aria-label="Conversion Queue">

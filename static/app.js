@@ -20,9 +20,25 @@
     settingsCookies: document.getElementById("settings-cookies"),
     settingsArchiveCount: document.getElementById("settings-archive-count"),
     clearArchiveBtn: document.getElementById("clear-archive-btn"),
+    settingsAiProvider: document.getElementById("settings-ai-provider"),
+    settingsAiModel: document.getElementById("settings-ai-model"),
+    settingsAiKeyWrap: document.getElementById("settings-ai-key-wrap"),
+    settingsAiKey: document.getElementById("settings-ai-key"),
+    settingsAiKeyStatus: document.getElementById("settings-ai-key-status"),
+    settingsOllamaUrlWrap: document.getElementById("settings-ollama-url-wrap"),
+    settingsOllamaUrl: document.getElementById("settings-ollama-url"),
     shutdownServerBtn: document.getElementById("shutdown-server-btn"),
     resetFolderBtn: document.getElementById("reset-folder-btn"),
     saveSettingsBtn: document.getElementById("save-settings-btn"),
+
+    aiForm: document.getElementById("ai-form"),
+    aiPrompt: document.getElementById("ai-prompt"),
+    aiRunBtn: document.getElementById("ai-run-btn"),
+    aiSetupBtn: document.getElementById("ai-setup-btn"),
+    aiChips: document.getElementById("ai-chips"),
+    aiResponse: document.getElementById("ai-response"),
+    aiReplyText: document.getElementById("ai-reply-text"),
+    aiStepsList: document.getElementById("ai-steps-list"),
 
     form: document.getElementById("convert-form"),
     singleRow: document.getElementById("single-input-row"),
@@ -114,6 +130,89 @@
     e.preventDefault();
     showToast("Drag this button up to your browser's bookmarks bar", "info", 3500);
   });
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function renderInlineMarkdown(line) {
+    let out = escapeHtml(line);
+    // Inline code
+    out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+    // Links [label](https://...)
+    out = out.replace(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
+    // Bold **text** or __text__
+    out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    out = out.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+    // Italic *text*
+    out = out.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
+    return out;
+  }
+
+  function renderMarkdown(md) {
+    const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+    const html = [];
+    let listType = null; // "ul" | "ol" | null
+
+    const closeList = () => {
+      if (listType) {
+        html.push(`</${listType}>`);
+        listType = null;
+      }
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        closeList();
+        continue;
+      }
+
+      const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+      if (headingMatch) {
+        closeList();
+        const level = Math.min(4, headingMatch[1].length + 2);
+        html.push(`<h${level}>${renderInlineMarkdown(headingMatch[2])}</h${level}>`);
+        continue;
+      }
+
+      const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+      if (ulMatch) {
+        if (listType !== "ul") {
+          closeList();
+          listType = "ul";
+          html.push("<ul>");
+        }
+        html.push(`<li>${renderInlineMarkdown(ulMatch[1])}</li>`);
+        continue;
+      }
+
+      const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+      if (olMatch) {
+        if (listType !== "ol") {
+          closeList();
+          listType = "ol";
+          html.push("<ol>");
+        }
+        html.push(`<li>${renderInlineMarkdown(olMatch[1])}</li>`);
+        continue;
+      }
+
+      closeList();
+      html.push(`<p>${renderInlineMarkdown(trimmed)}</p>`);
+    }
+
+    closeList();
+    return html.join("");
+  }
 
   function showToast(message, type = "info", duration = 3200) {
     const toast = document.createElement("div");
@@ -385,6 +484,13 @@
     el.themeIconSun.classList.toggle("hidden", !isDark);
   }
 
+  function syncAiProviderFields() {
+    const isOllama = el.settingsAiProvider.value === "ollama";
+    el.settingsAiKeyWrap.classList.toggle("hidden", isOllama);
+    el.settingsOllamaUrlWrap.classList.toggle("hidden", !isOllama);
+    el.settingsAiModel.placeholder = isOllama ? "llama3.2" : "gemini-2.5-flash";
+  }
+
   async function loadSettings() {
     try {
       const res = await fetch("/api/settings");
@@ -400,6 +506,13 @@
       el.settingsCookies.value = data.cookies_browser || "";
       const count = data.archive_count || 0;
       el.settingsArchiveCount.textContent = `${count} ${count === 1 ? "track" : "tracks"} in archive`;
+
+      el.settingsAiProvider.value = data.ai_provider || "gemini";
+      el.settingsAiModel.value = data.ai_model || "gemini-2.5-flash";
+      el.settingsOllamaUrl.value = data.ai_ollama_url || "http://127.0.0.1:11434";
+      el.settingsAiKey.value = "";
+      el.settingsAiKeyStatus.textContent = data.ai_has_key ? "(saved)" : "(not set)";
+      syncAiProviderFields();
     } catch {
       // Ignore
     }
@@ -408,22 +521,31 @@
   async function saveSettings() {
     el.saveSettingsBtn.disabled = true;
     try {
+      const payload = {
+        output_dir: el.settingsFolder.value.trim(),
+        clean_titles: el.settingsCleanTitles.checked,
+        dvd_safe_names: el.settingsDvdSafe.checked,
+        sponsorblock_music: el.settingsSponsorblock.checked,
+        normalize_audio: el.settingsNormalize.checked,
+        skip_duplicates: el.settingsSkipDuplicates.checked,
+        cookies_browser: el.settingsCookies.value,
+        ai_provider: el.settingsAiProvider.value,
+        ai_model: el.settingsAiModel.value.trim(),
+        ai_ollama_url: el.settingsOllamaUrl.value.trim(),
+      };
+      if (el.settingsAiKey.value.trim()) {
+        payload.ai_api_key = el.settingsAiKey.value.trim();
+      }
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          output_dir: el.settingsFolder.value.trim(),
-          clean_titles: el.settingsCleanTitles.checked,
-          dvd_safe_names: el.settingsDvdSafe.checked,
-          sponsorblock_music: el.settingsSponsorblock.checked,
-          normalize_audio: el.settingsNormalize.checked,
-          skip_duplicates: el.settingsSkipDuplicates.checked,
-          cookies_browser: el.settingsCookies.value,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "Could not save settings.");
       el.settingsFolder.value = data.output_dir || "";
+      el.settingsAiKey.value = "";
+      el.settingsAiKeyStatus.textContent = data.ai_has_key ? "(saved)" : "(not set)";
       const count = data.archive_count || 0;
       el.settingsArchiveCount.textContent = `${count} ${count === 1 ? "track" : "tracks"} in archive`;
       showToast("Settings saved", "success");
@@ -433,6 +555,72 @@
       showToast(err instanceof Error ? err.message : "Could not save settings.", "error", 4000);
     } finally {
       el.saveSettingsBtn.disabled = false;
+    }
+  }
+
+  async function handleAiSubmit(event) {
+    event.preventDefault();
+    const prompt = el.aiPrompt.value.trim();
+    if (!prompt) {
+      el.aiPrompt.focus();
+      return;
+    }
+
+    el.aiRunBtn.disabled = true;
+    el.aiRunBtn.textContent = "Working...";
+    el.aiResponse.classList.remove("hidden");
+    el.aiReplyText.textContent = "AI DJ is searching and planning...";
+    el.aiStepsList.innerHTML = "";
+    el.aiStepsList.classList.add("hidden");
+
+    try {
+      const res = await fetch("/api/ai/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt,
+          bitrate: selectedBitrate,
+          audio_format: selectedFormat,
+          embed_metadata: el.optMetadata.checked,
+          embed_thumbnail: el.optThumbnail.checked,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || "AI DJ request failed.");
+      }
+
+      el.aiReplyText.innerHTML = renderMarkdown(data.reply || "Done.");
+      const steps = data.steps || [];
+      if (steps.length > 0) {
+        el.aiStepsList.innerHTML = "";
+        steps.forEach((step) => {
+          const li = document.createElement("li");
+          li.textContent = step;
+          el.aiStepsList.append(li);
+        });
+        el.aiStepsList.classList.remove("hidden");
+      }
+
+      if (data.queued_count > 0) {
+        showToast(`AI DJ queued ${data.queued_count} ${data.queued_count === 1 ? "track" : "tracks"}`, "success", 3500);
+        fetch("/api/queue")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((q) => {
+            if (q) renderQueue(q);
+          })
+          .catch(() => {});
+      }
+      if (data.modified_library) {
+        loadLibrary();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "AI DJ request failed.";
+      el.aiReplyText.textContent = msg;
+      showToast(msg, "error", 4500);
+    } finally {
+      el.aiRunBtn.disabled = false;
+      el.aiRunBtn.textContent = "Ask AI";
     }
   }
 
@@ -1326,6 +1514,28 @@
   });
 
   el.saveSettingsBtn.addEventListener("click", saveSettings);
+  el.settingsAiProvider.addEventListener("change", () => {
+    syncAiProviderFields();
+    if (el.settingsAiProvider.value === "ollama" && el.settingsAiModel.value.startsWith("gemini")) {
+      el.settingsAiModel.value = "llama3.2";
+    } else if (el.settingsAiProvider.value === "gemini" && !el.settingsAiModel.value.startsWith("gemini")) {
+      el.settingsAiModel.value = "gemini-2.5-flash";
+    }
+  });
+
+  el.aiForm.addEventListener("submit", handleAiSubmit);
+  el.aiSetupBtn.addEventListener("click", () => {
+    el.settingsPanel.classList.remove("hidden");
+    el.toggleSettingsBtn.classList.add("is-active");
+    loadSettings();
+    el.settingsAiProvider.focus();
+  });
+  el.aiChips.addEventListener("click", (event) => {
+    const chip = event.target.closest(".ai-chip");
+    if (!chip) return;
+    el.aiPrompt.value = chip.dataset.prompt || "";
+    el.aiPrompt.focus();
+  });
 
   el.themeToggleBtn.addEventListener("click", () => {
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
