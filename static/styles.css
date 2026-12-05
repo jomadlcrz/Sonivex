@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg-page: #f3f4f6;
   --bg-chrome: #212121;
   --border-chrome: #2f2f2f;
@@ -2751,6 +2752,61 @@ body.modal-open {
   background-color: var(--accent-red);
   border: 2px solid var(--bg-white);
   cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .url-input {
+    font-size: 14px;
+  }
+}
+
+.search-thumb-wrap {
+  position: relative;
+  width: 64px;
+  height: 42px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.search-thumb-wrap .search-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0;
+  display: block;
+}
+
+.search-thumb-wrap .play-btn.on-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  border: none;
+  background: rgba(0, 0, 0, 0.36);
+  color: #ffffff;
+  opacity: 0;
+  transition: opacity 0.16s ease, background 0.16s ease;
+}
+
+.search-item:hover .search-thumb-wrap .play-btn.on-cover,
+.search-item.is-playing .search-thumb-wrap .play-btn.on-cover,
+.search-thumb-wrap .play-btn.on-cover:focus-visible {
+  opacity: 1;
+}
+
+.search-item.is-playing .search-thumb-wrap .play-btn.on-cover {
+  background: rgba(201, 42, 42, 0.72);
+}
+
+@media (hover: none) {
+  .search-thumb-wrap .play-btn.on-cover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.32);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

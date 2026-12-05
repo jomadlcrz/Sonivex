@@ -497,8 +497,13 @@
             }, 900);
           });
 
+          const thumbWrap = document.createElement("div");
+          thumbWrap.className = "search-thumb-wrap";
+          playBtn.classList.add("on-cover");
+          thumbWrap.append(thumb, playBtn);
+
           actions.append(selectBtn, queueBtn);
-          row.append(playBtn, thumb, info, actions);
+          row.append(thumbWrap, info, actions);
           el.searchList.append(row);
         });
       }
