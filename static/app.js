@@ -4,6 +4,8 @@
     bannerText: document.getElementById("status-banner-text"),
     engineDot: document.getElementById("engine-status-dot"),
     settingsEngineInfo: document.getElementById("settings-engine-info"),
+    settingsLanUrl: document.getElementById("settings-lan-url"),
+    copyLanUrlBtn: document.getElementById("copy-lan-url-btn"),
     updateYtdlpBtn: document.getElementById("update-ytdlp-btn"),
 
     brandHome: document.getElementById("brand-home"),
@@ -760,6 +762,9 @@
       const summary = `yt-dlp${ver} · ${sourceLabel}`;
       el.engineDot.title = `Ready locally — ${summary}`;
       el.settingsEngineInfo.textContent = summary;
+      if (data.lan_url) {
+        el.settingsLanUrl.textContent = data.lan_url;
+      }
       return true;
     } catch {
       engineReady = false;
@@ -1808,6 +1813,17 @@
     } finally {
       el.backupLibraryBtn.disabled = false;
       el.backupLibraryBtn.textContent = orig;
+    }
+  });
+
+  el.copyLanUrlBtn.addEventListener("click", async () => {
+    const url = (el.settingsLanUrl.textContent || "").trim();
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(`Copied ${url}`, "success", 2400);
+    } catch {
+      showToast(url, "info", 3500);
     }
   });
 

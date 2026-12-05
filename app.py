@@ -10,6 +10,7 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -434,6 +435,16 @@ def serve_favicon() -> FileResponse:
     return FileResponse(str(ico), media_type="image/x-icon")
 
 
+def _get_lan_ip() -> str:
+    """Return the machine's primary LAN IPv4 address (best-effort, no traffic sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+
+
 @app.get("/api/health")
 def health_check() -> dict[str, Any]:
     system_ffmpeg = shutil.which("ffmpeg")
@@ -441,6 +452,8 @@ def health_check() -> dict[str, Any]:
     source = "system" if system_ffmpeg else ("bundled" if ffmpeg_path else "missing")
     with _settings_lock:
         clean_titles = bool(_settings.get("clean_titles", True))
+    port = int(os.environ.get("PORT", "8000"))
+    lan_ip = _get_lan_ip()
     return {
         "status": "ok",
         "ffmpeg": bool(ffmpeg_path),
@@ -448,6 +461,7 @@ def health_check() -> dict[str, Any]:
         "ytdlp_version": _installed_ytdlp_version(),
         "downloads_dir": str(_get_output_dir()),
         "clean_titles": clean_titles,
+        "lan_url": f"http://{lan_ip}:{port}",
     }
 
 
@@ -1239,6 +1253,8 @@ def open_downloads_folder() -> dict[str, str]:
 if __name__ == "__main__":
     import uvicorn
 
+    host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8000"))
-    print(f"Sonivex Local running at http://127.0.0.1:{port}")
-    uvicorn.run("app:app", host="127.0.0.1", port=port, reload=False)
+    lan_ip = _get_lan_ip()
+    print(f"Sonivex Local running at http://127.0.0.1:{port} (LAN: http://{lan_ip}:{port})")
+    uvicorn.run("app:app", host=host, port=port, reload=False)
