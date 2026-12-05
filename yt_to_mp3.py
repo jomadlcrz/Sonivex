@@ -454,7 +454,8 @@ def download_mp3(
 
     fmt = audio_format.lower() if audio_format.lower() in ALLOWED_FORMATS else "mp3"
     quality = bitrate if bitrate in ALLOWED_BITRATES else "320"
-    use_thumbnail = embed_thumbnail and fmt in ("mp3", "m4a")
+    # Older DVD/car players can choke on embedded JPEG cover art, so skip art in DVD-safe mode
+    use_thumbnail = embed_thumbnail and fmt in ("mp3", "m4a") and not dvd_safe_names
     browser = cookies_browser.lower().strip() if cookies_browser else ""
     if browser not in ALLOWED_COOKIE_BROWSERS:
         browser = ""
@@ -611,10 +612,14 @@ def download_mp3(
         "overwrites": True,
     }
 
+    extract_args: list[str] = []
+    if fmt == "mp3":
+        # 44.1 kHz + ID3v2.3 ensures maximum compatibility with Samsung DVD & car stereo players
+        extract_args.extend(["-ar", "44100", "-id3v2_version", "3"])
     if normalize_audio:
-        ydl_opts["postprocessor_args"] = {
-            "extractaudio": ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
-        }
+        extract_args.extend(["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"])
+    if extract_args:
+        ydl_opts["postprocessor_args"] = {"extractaudio": extract_args}
 
     # Skip duplicates via archive + fuzzy existing filename match (disabled when trimming a clip)
     use_archive = skip_duplicates and start_sec is None and end_sec is None

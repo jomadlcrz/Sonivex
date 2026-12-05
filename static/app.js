@@ -2,14 +2,25 @@
   const el = {
     banner: document.getElementById("status-banner"),
     bannerText: document.getElementById("status-banner-text"),
+    engineDot: document.getElementById("engine-status-dot"),
+    settingsEngineInfo: document.getElementById("settings-engine-info"),
     updateYtdlpBtn: document.getElementById("update-ytdlp-btn"),
 
-    toggleSettingsBtn: document.getElementById("toggle-settings-btn"),
+    brandHome: document.getElementById("brand-home"),
+    tabButtons: document.querySelectorAll(".tab-btn"),
+    tabQueueBadge: document.getElementById("tab-queue-badge"),
+    viewWorkspace: document.getElementById("view-workspace"),
+    viewSettings: document.getElementById("view-settings"),
+    paneConvert: document.getElementById("pane-convert"),
+    paneAi: document.getElementById("pane-ai"),
+
+    toggleOptionsBtn: document.getElementById("toggle-options-btn"),
+    optionsDrawer: document.getElementById("converter-options-drawer"),
+    optionsActiveBadge: document.getElementById("options-active-badge"),
+
     themeToggleBtn: document.getElementById("theme-toggle-btn"),
     themeIconMoon: document.getElementById("theme-icon-moon"),
     themeIconSun: document.getElementById("theme-icon-sun"),
-    settingsPanel: document.getElementById("settings-panel"),
-    closeSettingsBtn: document.getElementById("close-settings-btn"),
     settingsFolder: document.getElementById("settings-folder"),
     browseFolderBtn: document.getElementById("browse-folder-btn"),
     settingsCleanTitles: document.getElementById("settings-clean-titles"),
@@ -683,6 +694,36 @@
     }
   }
 
+  function switchTab(tabName) {
+    const target = ["convert", "ai", "settings"].includes(tabName) ? tabName : "convert";
+    el.tabButtons.forEach((btn) => {
+      const isActive = btn.dataset.tab === target;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-selected", isActive ? "true" : "false");
+    });
+
+    const isSettings = target === "settings";
+    el.viewWorkspace.classList.toggle("hidden", isSettings);
+    el.viewSettings.classList.toggle("hidden", !isSettings);
+
+    if (!isSettings) {
+      el.paneConvert.classList.toggle("hidden", target !== "convert");
+      el.paneAi.classList.toggle("hidden", target !== "ai");
+      if (target === "convert") {
+        el.urlInput.focus();
+      } else if (target === "ai") {
+        el.aiPrompt.focus();
+      }
+    } else {
+      loadSettings();
+    }
+  }
+
+  function syncOptionsBadge() {
+    const hasActive = el.optBatch.checked || el.optPlaylist.checked || el.optTrim.checked;
+    el.optionsActiveBadge.classList.toggle("hidden", !hasActive);
+  }
+
   async function checkHealth() {
     try {
       const res = await fetch("/api/health");
@@ -690,21 +731,30 @@
       const data = await res.json();
       if (!data.ffmpeg) {
         engineReady = false;
-        el.banner.classList.add("is-error");
+        el.engineDot.classList.add("is-error");
+        el.engineDot.title = "FFmpeg missing";
+        el.banner.classList.remove("hidden");
         el.bannerText.textContent =
           "FFmpeg is missing. Install FFmpeg or run pip install imageio-ffmpeg.";
+        el.settingsEngineInfo.textContent = "FFmpeg missing";
         return false;
       }
       engineReady = true;
-      el.banner.classList.remove("is-error");
+      el.engineDot.classList.remove("is-error");
+      el.banner.classList.add("hidden");
       const sourceLabel = data.ffmpeg_source === "bundled" ? "bundled FFmpeg" : "system FFmpeg";
       const ver = data.ytdlp_version ? ` ${data.ytdlp_version}` : "";
-      el.bannerText.innerHTML = `Ready locally &mdash; <strong>yt-dlp${ver}</strong> &amp; <strong>${sourceLabel}</strong>.`;
+      const summary = `yt-dlp${ver} · ${sourceLabel}`;
+      el.engineDot.title = `Ready locally — ${summary}`;
+      el.settingsEngineInfo.textContent = summary;
       return true;
     } catch {
       engineReady = false;
-      el.banner.classList.add("is-error");
+      el.engineDot.classList.add("is-error");
+      el.engineDot.title = "Backend unavailable";
+      el.banner.classList.remove("hidden");
       el.bannerText.textContent = "Local backend is unavailable. Make sure app.py is running.";
+      el.settingsEngineInfo.textContent = "Backend unavailable";
       return false;
     }
   }
@@ -720,18 +770,14 @@
       if (!res.ok) throw new Error(data.detail || "Failed to update yt-dlp.");
 
       if (data.status === "updated") {
-        el.banner.classList.remove("is-error");
-        el.bannerText.innerHTML = `Updated <strong>yt-dlp</strong> (${data.before} &rarr; <strong>${data.after}</strong>). Restart <code>app.py</code> to load the new version.`;
+        el.settingsEngineInfo.textContent = `Updated yt-dlp (${data.before} → ${data.after}). Restart app.py to load.`;
         showToast(`Updated yt-dlp to ${data.after}`, "success", 4500);
       } else {
-        el.banner.classList.remove("is-error");
-        el.bannerText.innerHTML = `<strong>yt-dlp ${data.after}</strong> is already up to date.`;
+        el.settingsEngineInfo.textContent = `yt-dlp ${data.after} is up to date`;
         showToast(`yt-dlp ${data.after} is already up to date`, "success");
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not update yt-dlp.";
-      el.banner.classList.add("is-error");
-      el.bannerText.textContent = msg;
       showToast(msg, "error", 4500);
     } finally {
       el.updateYtdlpBtn.disabled = false;
@@ -800,6 +846,10 @@
 
   function renderQueue(snapshot) {
     const jobs = snapshot.jobs || [];
+    const activeCount = snapshot.active_count || 0;
+    el.tabQueueBadge.textContent = String(activeCount);
+    el.tabQueueBadge.classList.toggle("hidden", activeCount === 0);
+
     if (jobs.length === 0) {
       el.queueSection.classList.add("hidden");
       document.title = DEFAULT_TITLE;
@@ -809,7 +859,6 @@
 
     el.queueSection.classList.remove("hidden");
 
-    const activeCount = snapshot.active_count || 0;
     const finishedCount = jobs.length - activeCount;
     if (activeCount > 0) {
       el.queueSummary.textContent = `${activeCount} active  •  ${finishedCount} finished`;
@@ -1613,16 +1662,19 @@
     }
   });
 
-  el.toggleSettingsBtn.addEventListener("click", () => {
-    const willOpen = el.settingsPanel.classList.contains("hidden");
-    el.settingsPanel.classList.toggle("hidden", !willOpen);
-    el.toggleSettingsBtn.classList.toggle("is-active", willOpen);
-    if (willOpen) loadSettings();
+  el.brandHome.addEventListener("click", (e) => {
+    e.preventDefault();
+    switchTab("convert");
   });
 
-  el.closeSettingsBtn.addEventListener("click", () => {
-    el.settingsPanel.classList.add("hidden");
-    el.toggleSettingsBtn.classList.remove("is-active");
+  el.tabButtons.forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  el.toggleOptionsBtn.addEventListener("click", () => {
+    const willOpen = el.optionsDrawer.classList.contains("hidden");
+    el.optionsDrawer.classList.toggle("hidden", !willOpen);
+    el.toggleOptionsBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
   });
 
   el.browseFolderBtn.addEventListener("click", async () => {
@@ -1668,9 +1720,7 @@
     el.aiPrompt.focus();
   });
   el.aiSetupBtn.addEventListener("click", () => {
-    el.settingsPanel.classList.remove("hidden");
-    el.toggleSettingsBtn.classList.add("is-active");
-    loadSettings();
+    switchTab("settings");
     el.settingsAiProvider.focus();
   });
   el.aiChips.addEventListener("click", (event) => {
@@ -1731,7 +1781,8 @@
     el.shutdownServerBtn.disabled = true;
     try {
       await fetch("/api/shutdown", { method: "POST" });
-      el.banner.classList.add("is-error");
+      el.engineDot.classList.add("is-error");
+      el.banner.classList.remove("hidden");
       el.bannerText.textContent = "Server stopped. Launch start_silent.vbs or start.bat to restart.";
       showToast("Local server stopped", "info", 5000);
     } catch {
@@ -1758,6 +1809,7 @@
     hidePreview();
     hideSearchResults();
     setError("");
+    syncOptionsBadge();
     if (isBatch) {
       el.batchInput.focus();
       updateBatchCount();
@@ -1766,8 +1818,11 @@
     }
   });
 
+  el.optPlaylist.addEventListener("change", syncOptionsBadge);
+
   el.optTrim.addEventListener("change", () => {
     el.trimRow.classList.toggle("hidden", !el.optTrim.checked);
+    syncOptionsBadge();
     if (el.optTrim.checked) el.trimStart.focus();
   });
 
@@ -1873,9 +1928,8 @@
         target.isContentEditable);
 
     if (event.key === "Escape") {
-      if (!el.settingsPanel.classList.contains("hidden")) {
-        el.settingsPanel.classList.add("hidden");
-        el.toggleSettingsBtn.classList.remove("is-active");
+      if (!el.viewSettings.classList.contains("hidden")) {
+        switchTab("convert");
       } else if (!el.searchWrap.classList.contains("hidden")) {
         hideSearchResults();
       } else if (isTyping) {
@@ -1888,6 +1942,7 @@
 
     if (event.key === "/") {
       event.preventDefault();
+      switchTab("convert");
       if (el.optBatch.checked) {
         el.batchInput.focus();
       } else {
