@@ -37,6 +37,7 @@ from yt_to_mp3 import (
     download_mp3,
     get_ffmpeg_path,
     get_ytdlp_version,
+    is_valid_audio_file,
     is_valid_youtube_url,
     parse_timestamp,
     preview_youtube_url,
@@ -737,6 +738,7 @@ def clear_finished_jobs() -> dict[str, int]:
 def list_files() -> dict[str, Any]:
     out_dir = _get_output_dir()
     files: list[dict[str, Any]] = []
+    corrupted_count = 0
     if out_dir.exists():
         audio_files = sorted(
             (p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS),
@@ -745,13 +747,19 @@ def list_files() -> dict[str, Any]:
         )
         for path in audio_files:
             stat = path.stat()
-            duration, bitrate = _read_audio_info(path)
+            corrupted = not is_valid_audio_file(path)
+            if corrupted:
+                corrupted_count += 1
+                duration, bitrate = 0.0, 0
+            else:
+                duration, bitrate = _read_audio_info(path)
             ext = path.suffix.lower().lstrip(".")
             files.append(
                 {
                     "filename": path.name,
                     "title": path.stem,
                     "format": ext,
+                    "corrupted": corrupted,
                     "size_bytes": stat.st_size,
                     "modified_at": stat.st_mtime,
                     "duration": round(duration, 1),
@@ -760,7 +768,11 @@ def list_files() -> dict[str, Any]:
                     "download_url": f"/api/files/{quote(path.name)}?download=1",
                 }
             )
-    return {"files": files, "downloads_dir": str(out_dir)}
+    return {
+        "files": files,
+        "corrupted_count": corrupted_count,
+        "downloads_dir": str(out_dir),
+    }
 
 
 @app.get("/api/files-zip")

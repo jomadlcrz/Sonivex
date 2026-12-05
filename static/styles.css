@@ -1149,10 +1149,14 @@ body {
 /* Library Search & List */
 .library-search-wrap {
   margin-bottom: 10px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
 .library-search-input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 40px;
   padding: 0 14px;
   font-family: inherit;
@@ -1162,6 +1166,12 @@ body {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   outline: none;
+}
+
+#filter-corrupted-btn.is-active {
+  background-color: var(--error-bg);
+  border-color: var(--error-ink);
+  color: var(--error-ink);
 }
 
 .library-list {
@@ -1196,6 +1206,29 @@ body {
 
 .track-row.is-playing {
   border-color: var(--ink-primary);
+}
+
+.track-row.is-corrupted {
+  border-color: var(--error-border);
+  background-color: #fffafa;
+}
+
+[data-theme="dark"] .track-row.is-corrupted {
+  background-color: #241618;
+}
+
+.track-row.is-corrupted .play-btn {
+  opacity: 0.4;
+}
+
+.corrupted-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: var(--error-bg);
+  color: var(--error-ink);
+  border: 1px solid var(--error-border);
 }
 
 .track-main {

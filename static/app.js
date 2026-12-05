@@ -68,6 +68,7 @@
     librarySummary: document.getElementById("library-summary"),
     librarySearchWrap: document.getElementById("library-search-wrap"),
     librarySearch: document.getElementById("library-search"),
+    filterCorruptedBtn: document.getElementById("filter-corrupted-btn"),
     downloadZipBtn: document.getElementById("download-zip-btn"),
     openFolderBtn: document.getElementById("open-folder-btn"),
     headerOpenFolderBtn: document.getElementById("header-open-folder"),
@@ -90,6 +91,7 @@
   let queueInitialized = false;
   let queueEventSource = null;
   let allLibraryFiles = [];
+  let corruptedOnlyFilter = false;
   let previewDebounce = null;
   let lastPreviewedUrl = "";
   let defaultOutputDir = "";
@@ -848,8 +850,30 @@
   }
 
   function playLibraryFile(file) {
-    if (currentlyPlayingFile === file.filename && !el.libraryAudio.paused) {
-      el.libraryAudio.pause();
+    if (file.corrupted) {
+      showToast(
+        "This file is corrupted (all-zero bytes on disk) and cannot be played.",
+        "error",
+        4200
+      );
+      return;
+    }
+
+    const isSameFile = currentlyPlayingFile === file.filename;
+    if (isSameFile) {
+      if (!el.libraryAudio.paused && !el.libraryAudio.ended) {
+        el.libraryAudio.pause();
+        updatePlayingRowHighlight();
+        return;
+      }
+      if (el.libraryAudio.ended) {
+        el.libraryAudio.currentTime = 0;
+      }
+      setStickyPlayerVisible(true);
+      el.libraryAudio.play().catch((err) => {
+        showToast("Could not resume audio playback", "error");
+        console.error(err);
+      });
       updatePlayingRowHighlight();
       return;
     }
@@ -857,19 +881,25 @@
     currentlyPlayingFile = file.filename;
     el.libraryPlayerTitle.textContent = file.title;
     el.libraryAudio.src = file.url;
+    el.libraryAudio.currentTime = 0;
     setStickyPlayerVisible(true);
-    el.libraryAudio.play().catch(() => {});
+    el.libraryAudio.play().catch((err) => {
+      showToast("Could not play this audio file", "error");
+      console.error(err);
+    });
     updatePlayingRowHighlight();
   }
 
   function updatePlayingRowHighlight() {
+    const isActuallyPlaying = !el.libraryAudio.paused && !el.libraryAudio.ended;
     el.libraryList.querySelectorAll(".track-row").forEach((row) => {
-      const isCurrent = row.dataset.filename === currentlyPlayingFile && !el.libraryAudio.paused;
-      row.classList.toggle("is-playing", isCurrent);
+      const isCurrent = row.dataset.filename === currentlyPlayingFile;
+      const showPause = isCurrent && isActuallyPlaying;
+      row.classList.toggle("is-playing", showPause);
       const btn = row.querySelector(".play-btn");
       if (btn) {
-        btn.setAttribute("aria-label", isCurrent ? "Pause" : "Play");
-        btn.innerHTML = isCurrent
+        btn.setAttribute("aria-label", showPause ? "Pause" : "Play");
+        btn.innerHTML = showPause
           ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
           : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
       }
@@ -967,9 +997,25 @@
 
   function renderLibrary() {
     const query = el.librarySearch.value.trim().toLowerCase();
-    const files = query
-      ? allLibraryFiles.filter((f) => f.filename.toLowerCase().includes(query))
-      : allLibraryFiles;
+    const totalCorrupted = allLibraryFiles.filter((f) => f.corrupted).length;
+
+    if (totalCorrupted === 0 && corruptedOnlyFilter) {
+      corruptedOnlyFilter = false;
+    }
+
+    el.filterCorruptedBtn.classList.toggle("hidden", totalCorrupted === 0);
+    el.filterCorruptedBtn.classList.toggle("is-active", corruptedOnlyFilter);
+    el.filterCorruptedBtn.textContent = corruptedOnlyFilter
+      ? `Showing Corrupted (${totalCorrupted})`
+      : `Corrupted (${totalCorrupted})`;
+
+    let files = allLibraryFiles;
+    if (corruptedOnlyFilter) {
+      files = files.filter((f) => f.corrupted);
+    }
+    if (query) {
+      files = files.filter((f) => f.filename.toLowerCase().includes(query));
+    }
 
     el.librarySearchWrap.classList.toggle("hidden", allLibraryFiles.length === 0);
     el.downloadZipBtn.classList.toggle("hidden", files.length === 0);
@@ -985,9 +1031,11 @@
     }
 
     const totalBytes = files.reduce((sum, f) => sum + (f.size_bytes || 0), 0);
-    el.librarySummary.textContent = query
-      ? `Showing ${files.length} of ${allLibraryFiles.length} tracks  •  ${formatBytes(totalBytes)}`
-      : `${files.length} ${files.length === 1 ? "track" : "tracks"}  •  ${formatBytes(totalBytes)}`;
+    const corruptedNote = totalCorrupted > 0 ? `  •  ${totalCorrupted} corrupted` : "";
+    el.librarySummary.textContent =
+      query || corruptedOnlyFilter
+        ? `Showing ${files.length} of ${allLibraryFiles.length} tracks  •  ${formatBytes(totalBytes)}`
+        : `${files.length} ${files.length === 1 ? "track" : "tracks"}${corruptedNote}  •  ${formatBytes(totalBytes)}`;
 
     if (files.length === 0) {
       el.libraryList.innerHTML =
@@ -999,6 +1047,7 @@
     files.forEach((file) => {
       const row = document.createElement("div");
       row.className = "track-row";
+      if (file.corrupted) row.classList.add("is-corrupted");
       row.dataset.filename = file.filename;
 
       const main = document.createElement("div");
@@ -1007,7 +1056,10 @@
       const playBtn = document.createElement("button");
       playBtn.type = "button";
       playBtn.className = "play-btn";
-      playBtn.setAttribute("aria-label", "Play");
+      playBtn.setAttribute("aria-label", file.corrupted ? "Corrupted file" : "Play");
+      if (file.corrupted) {
+        playBtn.title = "File is corrupted (all-zero bytes on disk)";
+      }
       playBtn.innerHTML =
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
       playBtn.addEventListener("click", () => playLibraryFile(file));
@@ -1023,10 +1075,17 @@
       const metaEl = document.createElement("div");
       metaEl.className = "track-meta";
 
-      const fmtPill = document.createElement("span");
-      fmtPill.className = "fmt-pill";
-      fmtPill.textContent = (file.format || "mp3").toUpperCase();
-      metaEl.append(fmtPill);
+      if (file.corrupted) {
+        const badPill = document.createElement("span");
+        badPill.className = "corrupted-pill";
+        badPill.textContent = "CORRUPTED";
+        metaEl.append(badPill);
+      } else {
+        const fmtPill = document.createElement("span");
+        fmtPill.className = "fmt-pill";
+        fmtPill.textContent = (file.format || "mp3").toUpperCase();
+        metaEl.append(fmtPill);
+      }
 
       const metaParts = [];
       if (file.duration) metaParts.push(formatDuration(file.duration));
@@ -1096,6 +1155,10 @@
   el.previewClose.addEventListener("click", hidePreview);
   el.searchCloseBtn.addEventListener("click", hideSearchResults);
   el.librarySearch.addEventListener("input", renderLibrary);
+  el.filterCorruptedBtn.addEventListener("click", () => {
+    corruptedOnlyFilter = !corruptedOnlyFilter;
+    renderLibrary();
+  });
 
   el.toggleSettingsBtn.addEventListener("click", () => {
     const willOpen = el.settingsPanel.classList.contains("hidden");

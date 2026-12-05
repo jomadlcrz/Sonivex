@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -342,6 +343,31 @@ def _format_eta(seconds: float | int | None) -> str:
     return f"{mins}:{secs:02d}"
 
 
+def is_valid_audio_file(path: Path) -> bool:
+    """Return True if path exists, is non-empty, and does not start with all-zero bytes."""
+    try:
+        if not path.exists() or not path.is_file() or path.stat().st_size == 0:
+            return False
+        with path.open("rb") as fh:
+            sample = fh.read(4096)
+        return bool(sample) and any(b != 0 for b in sample)
+    except OSError:
+        return False
+
+
+def _copy_and_verify(src: Path, dest: Path) -> None:
+    """Copy src to dest, flush to disk, and verify the written file is not zero-corrupted."""
+    with src.open("rb") as rfh, dest.open("wb") as wfh:
+        shutil.copyfileobj(rfh, wfh, length=1024 * 1024)
+        wfh.flush()
+        os.fsync(wfh.fileno())
+    if not is_valid_audio_file(dest):
+        raise RuntimeError(
+            f"Saved file on '{dest.parent}' read back corrupted (all zeros). "
+            "Your USB drive may be failing — try saving to a folder on C: in Settings."
+        )
+
+
 def _unique_path(directory: Path, stem: str, suffix: str) -> Path:
     candidate = directory / f"{stem}{suffix}"
     if not candidate.exists():
@@ -398,6 +424,12 @@ def download_mp3(
     out_path = Path(output_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
     archive_path = out_path / ARCHIVE_FILENAME
+
+    # Stage conversion on local temp drive if output_dir is on a different drive (e.g. USB stick)
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    use_staging = out_path.drive.lower() != temp_root.drive.lower()
+    staging_ctx = tempfile.TemporaryDirectory(prefix="sonivex_") if use_staging else None
+    work_dir = Path(staging_ctx.name).resolve() if staging_ctx else out_path
 
     completed_files: list[Path] = []
     skipped_matches: list[tuple[str, str]] = []
@@ -522,7 +554,7 @@ def download_mp3(
 
     ydl_opts: dict[str, Any] = {
         "format": "bestaudio/best",
-        "outtmpl": str(out_path / f"%(title).165B{trim_suffix}.%(ext)s"),
+        "outtmpl": str(work_dir / f"%(title).165B{trim_suffix}.%(ext)s"),
         "windowsfilenames": True,
         "noplaylist": not allow_playlist,
         "ffmpeg_location": ffmpeg_path,
@@ -591,74 +623,95 @@ def download_mp3(
         }
     )
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        check_cancelled()
-        info = ydl.extract_info(cleaned_url, download=True)
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            check_cancelled()
+            info = ydl.extract_info(cleaned_url, download=True)
 
-    entries: list[dict[str, Any]] = []
-    if info:
-        if "entries" in info and info["entries"]:
-            entries = [e for e in info["entries"] if e]
-        else:
-            entries = [info]
+        entries: list[dict[str, Any]] = []
+        if info:
+            if "entries" in info and info["entries"]:
+                entries = [e for e in info["entries"] if e]
+            else:
+                entries = [info]
 
-    results: list[dict[str, Any]] = []
-    for idx, audio_file in enumerate(completed_files):
-        meta = entries[idx] if idx < len(entries) else {}
-        final_file = audio_file
+        results: list[dict[str, Any]] = []
+        for idx, audio_file in enumerate(completed_files):
+            meta = entries[idx] if idx < len(entries) else {}
+            if not is_valid_audio_file(audio_file):
+                raise RuntimeError(f"Converted file '{audio_file.name}' is empty or corrupted.")
 
-        if clean_titles and audio_file.exists():
-            cleaned_stem = clean_video_title(audio_file.stem)
-            if cleaned_stem and cleaned_stem != audio_file.stem:
-                target = _unique_path(audio_file.parent, cleaned_stem, audio_file.suffix)
-                try:
-                    audio_file.rename(target)
-                    final_file = target
-                except OSError:
-                    final_file = audio_file
+            desired_stem = clean_video_title(audio_file.stem) if clean_titles else audio_file.stem
+            if not desired_stem:
+                desired_stem = audio_file.stem
 
-        stat = final_file.stat()
-        results.append(
-            {
-                "filename": final_file.name,
-                "title": final_file.stem if clean_titles else (meta.get("title") or final_file.stem),
-                "uploader": meta.get("uploader") or meta.get("channel") or "",
-                "duration": meta.get("duration") or 0,
-                "bitrate": 0 if fmt == "wav" else int(quality),
-                "format": fmt,
-                "size_bytes": stat.st_size,
-            }
-        )
+            if use_staging:
+                final_file = _unique_path(out_path, desired_stem, audio_file.suffix)
+                _copy_and_verify(audio_file, final_file)
+            else:
+                final_file = audio_file
+                if clean_titles and desired_stem != audio_file.stem:
+                    target = _unique_path(audio_file.parent, desired_stem, audio_file.suffix)
+                    try:
+                        audio_file.rename(target)
+                        final_file = target
+                    except OSError:
+                        final_file = audio_file
+                if not is_valid_audio_file(final_file):
+                    raise RuntimeError(
+                        f"Saved file on '{out_path}' read back corrupted (all zeros). "
+                        "Check your drive health or switch Save Folder in Settings."
+                    )
 
-    if not results and skipped_matches:
-        _, existing_name = skipped_matches[0]
-        raise AlreadyDownloaded(f'Matches existing file "{existing_name}".')
+            stat = final_file.stat()
+            results.append(
+                {
+                    "filename": final_file.name,
+                    "title": final_file.stem if clean_titles else (meta.get("title") or final_file.stem),
+                    "uploader": meta.get("uploader") or meta.get("channel") or "",
+                    "duration": meta.get("duration") or 0,
+                    "bitrate": 0 if fmt == "wav" else int(quality),
+                    "format": fmt,
+                    "size_bytes": stat.st_size,
+                }
+            )
 
-    if not results and use_archive and archive_path.exists():
-        raise AlreadyDownloaded("Already downloaded (in archive).")
+        if not results and skipped_matches:
+            _, existing_name = skipped_matches[0]
+            raise AlreadyDownloaded(f'Matches existing file "{existing_name}".')
 
-    if not results and entries:
-        for meta in entries:
-            title = meta.get("title") or "audio"
-            expected = out_path / f"{title}{trim_suffix}.{fmt}"
-            if expected.exists():
-                stat = expected.stat()
-                results.append(
-                    {
-                        "filename": expected.name,
-                        "title": title,
-                        "uploader": meta.get("uploader") or meta.get("channel") or "",
-                        "duration": meta.get("duration") or 0,
-                        "bitrate": 0 if fmt == "wav" else int(quality),
-                        "format": fmt,
-                        "size_bytes": stat.st_size,
-                    }
-                )
+        if not results and use_archive and archive_path.exists():
+            raise AlreadyDownloaded("Already downloaded (in archive).")
 
-    if not results:
-        raise RuntimeError(f"No {fmt.upper()} file was generated. The video may be unavailable.")
+        if not results and entries:
+            for meta in entries:
+                title = meta.get("title") or "audio"
+                expected = work_dir / f"{title}{trim_suffix}.{fmt}"
+                if expected.exists() and is_valid_audio_file(expected):
+                    final_file = expected
+                    if use_staging:
+                        final_file = _unique_path(out_path, title, expected.suffix)
+                        _copy_and_verify(expected, final_file)
+                    stat = final_file.stat()
+                    results.append(
+                        {
+                            "filename": final_file.name,
+                            "title": title,
+                            "uploader": meta.get("uploader") or meta.get("channel") or "",
+                            "duration": meta.get("duration") or 0,
+                            "bitrate": 0 if fmt == "wav" else int(quality),
+                            "format": fmt,
+                            "size_bytes": stat.st_size,
+                        }
+                    )
 
-    return results
+        if not results:
+            raise RuntimeError(f"No {fmt.upper()} file was generated. The video may be unavailable.")
+
+        return results
+    finally:
+        if staging_ctx is not None:
+            staging_ctx.cleanup()
 
 
 if __name__ == "__main__":
