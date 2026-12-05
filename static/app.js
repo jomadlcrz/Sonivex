@@ -1281,6 +1281,69 @@
     return true;
   }
 
+  let lastPlayedFileObj = null;
+
+  function updateMediaSession(file) {
+    if (!("mediaSession" in navigator)) return;
+    if (file) lastPlayedFileObj = file;
+    const current = file || lastPlayedFileObj;
+    if (!current) return;
+    try {
+      const artRaw = current.cover_url || current.thumbnail || "";
+      const artwork = artRaw
+        ? [{ src: new URL(artRaw, window.location.origin).href, sizes: "512x512", type: "image/jpeg" }]
+        : [];
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: current.title || "Sonivex Audio",
+        artist: current.isStream ? "YouTube Preview" : "Sonivex Local",
+        album: current.folder || "Saved Audio",
+        artwork,
+      });
+      navigator.mediaSession.setActionHandler("play", () => {
+        el.libraryAudio.play().catch(() => {});
+      });
+      navigator.mediaSession.setActionHandler("pause", () => {
+        el.libraryAudio.pause();
+      });
+      navigator.mediaSession.setActionHandler("previoustrack", () => {
+        playAdjacentTrack(-1);
+      });
+      navigator.mediaSession.setActionHandler("nexttrack", () => {
+        playAdjacentTrack(1);
+      });
+      navigator.mediaSession.setActionHandler("seekto", (details) => {
+        if (details && typeof details.seekTime === "number" && Number.isFinite(el.libraryAudio.duration)) {
+          el.libraryAudio.currentTime = Math.max(0, Math.min(el.libraryAudio.duration, details.seekTime));
+          syncCustomPlayerUi();
+        }
+      });
+    } catch {
+      // Ignore unsupported Media Session properties
+    }
+  }
+
+  function syncMediaSessionState() {
+    if (!("mediaSession" in navigator)) return;
+    try {
+      const audio = el.libraryAudio;
+      navigator.mediaSession.playbackState = !audio.paused && !audio.ended ? "playing" : "paused";
+      if (
+        typeof navigator.mediaSession.setPositionState === "function" &&
+        Number.isFinite(audio.duration) &&
+        audio.duration > 0 &&
+        Number.isFinite(audio.currentTime)
+      ) {
+        navigator.mediaSession.setPositionState({
+          duration: audio.duration,
+          playbackRate: audio.playbackRate || 1,
+          position: Math.min(audio.duration, Math.max(0, audio.currentTime)),
+        });
+      }
+    } catch {
+      // Ignore invalid position state transitions
+    }
+  }
+
   function setStickyPlayerVisible(visible) {
     el.libraryPlayerBar.classList.toggle("hidden", !visible);
     document.body.classList.toggle("has-sticky-player", visible);
@@ -1335,6 +1398,7 @@
     el.libraryAudio.src = file.url;
     el.libraryAudio.currentTime = 0;
     setStickyPlayerVisible(true);
+    updateMediaSession(file);
     if (file.isStream) {
       showToast("Loading audio preview...", "info", 2000);
     }
@@ -2198,9 +2262,20 @@
     });
   }
 
-  el.libraryAudio.addEventListener("play", updatePlayingRowHighlight);
-  el.libraryAudio.addEventListener("playing", updatePlayingRowHighlight);
-  el.libraryAudio.addEventListener("pause", updatePlayingRowHighlight);
+  el.libraryAudio.addEventListener("play", () => {
+    updateMediaSession();
+    syncMediaSessionState();
+    updatePlayingRowHighlight();
+  });
+  el.libraryAudio.addEventListener("playing", () => {
+    updateMediaSession();
+    syncMediaSessionState();
+    updatePlayingRowHighlight();
+  });
+  el.libraryAudio.addEventListener("pause", () => {
+    syncMediaSessionState();
+    updatePlayingRowHighlight();
+  });
   el.libraryAudio.addEventListener("timeupdate", () => {
     if (trimPreviewEndSec !== null && el.libraryAudio.currentTime >= trimPreviewEndSec) {
       el.libraryAudio.pause();
@@ -2209,7 +2284,10 @@
     }
     syncCustomPlayerUi();
   });
-  el.libraryAudio.addEventListener("loadedmetadata", syncCustomPlayerUi);
+  el.libraryAudio.addEventListener("loadedmetadata", () => {
+    syncCustomPlayerUi();
+    syncMediaSessionState();
+  });
   el.libraryAudio.addEventListener("volumechange", syncCustomPlayerUi);
   el.libraryAudio.addEventListener("ended", () => {
     if (currentlyPlayingFile && currentlyPlayingFile.startsWith("stream:")) {
