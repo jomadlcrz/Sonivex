@@ -613,7 +613,7 @@ def download_mp3(
 
     if normalize_audio:
         ydl_opts["postprocessor_args"] = {
-            "ffmpegextractaudio": ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+            "extractaudio": ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
         }
 
     # Skip duplicates via archive + fuzzy existing filename match (disabled when trimming a clip)
