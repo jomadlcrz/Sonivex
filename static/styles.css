@@ -56,16 +56,16 @@
   color: #e4e4e7;
 }
 
-/* Soft, glare-free dark mode buttons & active states */
+/* Soft, glare-free dark mode buttons & active states (WCAG AA >= 5.5:1) */
 [data-theme="dark"] .btn-primary {
-  background-color: #d63a3a;
-  border-color: #d63a3a;
+  background-color: #c92a2a;
+  border-color: #c92a2a;
   color: #ffffff;
 }
 
 [data-theme="dark"] .btn-primary:hover:not(:disabled) {
-  background-color: #e24949;
-  border-color: #e24949;
+  background-color: #b82525;
+  border-color: #b82525;
 }
 
 [data-theme="dark"] .tab-btn.active {
@@ -309,7 +309,7 @@ body {
   font-weight: 700;
   padding: 0 6px;
   border-radius: 999px;
-  background-color: var(--accent-red);
+  background-color: #c92a2a;
   color: #ffffff;
   line-height: 1.5;
 }
@@ -715,7 +715,7 @@ body {
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
-  background-color: var(--accent-red);
+  background-color: #c92a2a;
   color: #ffffff;
   letter-spacing: 0.3px;
 }
