@@ -320,6 +320,38 @@ def preview_youtube_url(url: str, cookies_browser: str = "") -> dict[str, Any]:
     }
 
 
+def get_audio_stream_info(url: str, cookies_browser: str = "") -> dict[str, Any]:
+    """Resolve a direct playable audio stream URL and headers for live preview."""
+    cleaned = url.strip()
+    if not is_valid_youtube_url(cleaned):
+        raise ValueError("Enter a valid YouTube URL.")
+
+    ydl_opts: dict[str, Any] = {
+        "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+    }
+    if cookies_browser in ALLOWED_COOKIE_BROWSERS and cookies_browser:
+        ydl_opts["cookiesfrombrowser"] = (cookies_browser,)
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(cleaned, download=False)
+
+    if not info or not info.get("url"):
+        raise RuntimeError("Could not resolve playable audio stream.")
+
+    ext = str(info.get("ext") or "m4a").lower()
+    mime = "audio/mp4" if ext in ("m4a", "mp4") else ("audio/webm" if ext == "webm" else "audio/mpeg")
+    return {
+        "stream_url": str(info["url"]),
+        "headers": dict(info.get("http_headers") or {}),
+        "mime_type": mime,
+        "title": str(info.get("title") or "Preview"),
+    }
+
+
 def _format_bytes(num_bytes: float | None) -> str:
     if not num_bytes or num_bytes <= 0:
         return ""

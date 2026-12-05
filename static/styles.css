@@ -1286,7 +1286,8 @@ body {
 }
 
 .play-btn:hover,
-.track-row.is-playing .play-btn {
+.track-row.is-playing .play-btn,
+.search-item.is-playing .play-btn {
   background-color: var(--ink-primary);
   border-color: var(--ink-primary);
   color: var(--ink-inverse);

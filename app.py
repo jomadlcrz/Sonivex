@@ -19,9 +19,11 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+import urllib.error
+import urllib.request
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -35,6 +37,7 @@ from yt_to_mp3 import (
     AlreadyDownloaded,
     ConversionCancelled,
     download_mp3,
+    get_audio_stream_info,
     get_ffmpeg_path,
     get_ytdlp_version,
     is_valid_audio_file,
@@ -515,6 +518,10 @@ def search_endpoint(
     return {"query": q, "results": results}
 
 
+_stream_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_stream_cache_lock = threading.Lock()
+
+
 @app.get("/api/preview")
 def preview_endpoint(url: str = Query(min_length=5)) -> dict[str, Any]:
     if not is_valid_youtube_url(url):
@@ -525,6 +532,79 @@ def preview_endpoint(url: str = Query(min_length=5)) -> dict[str, Any]:
         return preview_youtube_url(url, cookies_browser=browser)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.api_route("/api/stream", methods=["GET", "HEAD"])
+def stream_preview(request: Request, url: str = Query(min_length=5)) -> StreamingResponse:
+    """Proxy a YouTube audio stream with Range support for instant search-result preview."""
+    if not is_valid_youtube_url(url):
+        raise HTTPException(status_code=400, detail="Enter a valid YouTube URL.")
+
+    now = time.monotonic()
+    cached: dict[str, Any] | None = None
+    with _stream_cache_lock:
+        entry = _stream_cache.get(url)
+        if entry and (now - entry[0]) < 600:
+            cached = entry[1]
+
+    if cached is None:
+        with _settings_lock:
+            browser = str(_settings.get("cookies_browser", ""))
+        try:
+            cached = get_audio_stream_info(url, cookies_browser=browser)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Preview unavailable: {exc}") from exc
+        with _stream_cache_lock:
+            _stream_cache[url] = (now, cached)
+            if len(_stream_cache) > 30:
+                oldest = min(_stream_cache.items(), key=lambda kv: kv[1][0])[0]
+                _stream_cache.pop(oldest, None)
+
+    req_headers = dict(cached.get("headers") or {})
+    range_hdr = request.headers.get("range")
+    if range_hdr:
+        req_headers["Range"] = range_hdr
+
+    upstream_req = urllib.request.Request(
+        cached["stream_url"],
+        headers=req_headers,
+        method=request.method,
+    )
+    try:
+        upstream = urllib.request.urlopen(upstream_req, timeout=15)
+    except urllib.error.HTTPError as exc:
+        # Invalidate cache if YouTube link expired
+        with _stream_cache_lock:
+            _stream_cache.pop(url, None)
+        raise HTTPException(status_code=exc.code, detail="Upstream audio stream error.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not stream preview: {exc}") from exc
+
+    resp_headers: dict[str, str] = {"Accept-Ranges": "bytes"}
+    for hdr in ("Content-Length", "Content-Range"):
+        val = upstream.headers.get(hdr)
+        if val:
+            resp_headers[hdr] = val
+    content_type = upstream.headers.get("Content-Type") or cached.get("mime_type") or "audio/mp4"
+
+    def _iter_chunks():
+        try:
+            if request.method == "HEAD":
+                return
+            while True:
+                chunk = upstream.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            upstream.close()
+
+    return StreamingResponse(
+        _iter_chunks(),
+        status_code=upstream.status,
+        media_type=content_type,
+        headers=resp_headers,
+    )
 
 
 @app.post("/api/update-ytdlp")

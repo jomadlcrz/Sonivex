@@ -278,6 +278,24 @@
         results.forEach((item) => {
           const row = document.createElement("div");
           row.className = "search-item";
+          const previewKey = `stream:${item.url}`;
+          row.dataset.streamKey = previewKey;
+
+          const playBtn = document.createElement("button");
+          playBtn.type = "button";
+          playBtn.className = "play-btn";
+          playBtn.title = "Preview audio before downloading";
+          playBtn.setAttribute("aria-label", `Preview ${item.title}`);
+          playBtn.innerHTML =
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
+          playBtn.addEventListener("click", () => {
+            playLibraryFile({
+              filename: previewKey,
+              title: `Preview: ${item.title}`,
+              url: `/api/stream?url=${encodeURIComponent(item.url)}`,
+              isStream: true,
+            });
+          });
 
           const thumb = document.createElement("img");
           thumb.className = "search-thumb";
@@ -332,7 +350,7 @@
           });
 
           actions.append(selectBtn, queueBtn);
-          row.append(thumb, info, actions);
+          row.append(playBtn, thumb, info, actions);
           el.searchList.append(row);
         });
       }
@@ -885,6 +903,9 @@
     el.libraryAudio.src = file.url;
     el.libraryAudio.currentTime = 0;
     setStickyPlayerVisible(true);
+    if (file.isStream) {
+      showToast("Loading audio preview...", "info", 2000);
+    }
     el.libraryAudio.play().catch((err) => {
       showToast("Could not play this audio file", "error");
       console.error(err);
@@ -894,8 +915,8 @@
 
   function updatePlayingRowHighlight() {
     const isActuallyPlaying = !el.libraryAudio.paused && !el.libraryAudio.ended;
-    el.libraryList.querySelectorAll(".track-row").forEach((row) => {
-      const isCurrent = row.dataset.filename === currentlyPlayingFile;
+    const syncRow = (row, key) => {
+      const isCurrent = key === currentlyPlayingFile;
       const showPause = isCurrent && isActuallyPlaying;
       row.classList.toggle("is-playing", showPause);
       const btn = row.querySelector(".play-btn");
@@ -905,7 +926,9 @@
           ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
           : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
       }
-    });
+    };
+    el.libraryList.querySelectorAll(".track-row").forEach((row) => syncRow(row, row.dataset.filename));
+    el.searchList.querySelectorAll(".search-item").forEach((row) => syncRow(row, row.dataset.streamKey));
   }
 
   async function deleteLibraryFile(filename) {
