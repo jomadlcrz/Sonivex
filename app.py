@@ -1320,7 +1320,15 @@ def rename_file(filename: str, payload: RenameRequest) -> dict[str, str]:
     if target.exists():
         raise HTTPException(status_code=409, detail="A file with that name already exists.")
 
+    old_stem = path.stem
     path.rename(target)
+    covers_dir = out_dir / ".sonivex_covers"
+    old_cover = covers_dir / f"{old_stem}.jpg"
+    if old_cover.exists():
+        try:
+            old_cover.rename(covers_dir / f"{target.stem}.jpg")
+        except OSError:
+            pass
     return {"filename": target.relative_to(out_dir).as_posix(), "title": target.stem}
 
 

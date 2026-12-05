@@ -1366,31 +1366,58 @@
 
   function startInlineRename(row, file) {
     const info = row.querySelector(".track-info");
-    if (!info || info.querySelector(".rename-input")) return;
+    if (!info || info.querySelector(".rename-editor")) return;
+
+    // Close any other open rename editor first
+    el.libraryList.querySelectorAll(".track-row.is-renaming").forEach((other) => {
+      const cancel = other.querySelector(".rename-cancel-btn");
+      if (cancel) cancel.click();
+    });
 
     const titleEl = info.querySelector(".track-title");
     titleEl.classList.add("hidden");
+    row.classList.add("is-renaming");
 
-    const wrap = document.createElement("div");
-    wrap.className = "rename-inline-row";
+    const editor = document.createElement("div");
+    editor.className = "rename-editor";
+
+    const inputWrap = document.createElement("div");
+    inputWrap.className = "rename-input-wrap";
 
     const input = document.createElement("input");
     input.type = "text";
     input.className = "rename-input";
     input.value = file.title;
+    input.setAttribute("aria-label", "New track name");
 
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "btn btn-primary btn-sm";
-    saveBtn.textContent = "Save";
+    const extBadge = document.createElement("span");
+    extBadge.className = "rename-ext";
+    extBadge.textContent = `.${file.format || "mp3"}`;
+    inputWrap.append(input, extBadge);
+
+    const footer = document.createElement("div");
+    footer.className = "rename-footer";
+
+    const hint = document.createElement("span");
+    hint.className = "rename-hint";
+    hint.textContent = "Enter to save · Esc to cancel";
+
+    const btnGroup = document.createElement("div");
+    btnGroup.className = "rename-btn-group";
 
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
-    cancelBtn.className = "btn btn-secondary btn-sm";
+    cancelBtn.className = "btn btn-secondary btn-sm rename-cancel-btn";
     cancelBtn.textContent = "Cancel";
 
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary btn-sm rename-save-btn";
+    saveBtn.textContent = "Save";
+
     const cleanup = () => {
-      wrap.remove();
+      editor.remove();
+      row.classList.remove("is-renaming");
       titleEl.classList.remove("hidden");
     };
 
@@ -1401,6 +1428,7 @@
         return;
       }
       saveBtn.disabled = true;
+      saveBtn.textContent = "Saving...";
       try {
         const res = await fetch(`/api/files/${encodeRelPath(file.filename)}`, {
           method: "PATCH",
@@ -1414,6 +1442,7 @@
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Rename failed.", "error");
         saveBtn.disabled = false;
+        saveBtn.textContent = "Save";
       }
     };
 
@@ -1424,12 +1453,15 @@
         e.preventDefault();
         commit();
       } else if (e.key === "Escape") {
+        e.preventDefault();
         cleanup();
       }
     });
 
-    wrap.append(input, saveBtn, cancelBtn);
-    info.prepend(wrap);
+    btnGroup.append(cancelBtn, saveBtn);
+    footer.append(hint, btnGroup);
+    editor.append(inputWrap, footer);
+    info.prepend(editor);
     input.focus();
     input.select();
   }
