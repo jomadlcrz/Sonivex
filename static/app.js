@@ -90,6 +90,12 @@
     trimStart: document.getElementById("trim-start"),
     trimEnd: document.getElementById("trim-end"),
     trimClearBtn: document.getElementById("trim-clear-btn"),
+    trimVisualWrap: document.getElementById("trim-visual-wrap"),
+    trimRangeStart: document.getElementById("trim-range-start"),
+    trimRangeEnd: document.getElementById("trim-range-end"),
+    trimSliderFill: document.getElementById("trim-slider-fill"),
+    trimDurationLabel: document.getElementById("trim-duration-label"),
+    trimPreviewBtn: document.getElementById("trim-preview-btn"),
     formError: document.getElementById("form-error"),
 
     queueSection: document.getElementById("queue-section"),
@@ -147,6 +153,8 @@
   let corruptedOnlyFilter = false;
   let previewDebounce = null;
   let lastPreviewedUrl = "";
+  let currentPreviewData = null;
+  let trimPreviewEndSec = null;
   let defaultOutputDir = "";
 
   if (localStorage.getItem("sonivex_thumbnail") === "0") el.optThumbnail.checked = false;
@@ -346,6 +354,8 @@
   function hidePreview() {
     el.previewCard.classList.add("hidden");
     lastPreviewedUrl = "";
+    currentPreviewData = null;
+    if (el.trimVisualWrap) el.trimVisualWrap.classList.add("hidden");
   }
 
   function hideSearchResults() {
@@ -373,6 +383,8 @@
       }
       el.previewMeta.textContent = metaParts.join("  •  ");
       el.previewCard.classList.remove("hidden");
+      currentPreviewData = data;
+      syncVisualTrimFromPreview();
     } catch {
       // Ignore transient preview errors
     }
@@ -1306,6 +1318,9 @@
     }
 
     currentlyPlayingFile = file.filename;
+    if (!file.isTrimPreview) {
+      trimPreviewEndSec = null;
+    }
     el.libraryPlayerTitle.textContent = file.title;
     const artUrl = file.cover_url || file.thumbnail || "";
     if (el.libraryPlayerThumb) {
@@ -1997,8 +2012,110 @@
   el.trimClearBtn.addEventListener("click", () => {
     el.trimStart.value = "";
     el.trimEnd.value = "";
+    if (el.trimRangeStart && el.trimRangeEnd) {
+      el.trimRangeStart.value = "0";
+      el.trimRangeEnd.value = el.trimRangeEnd.max || "100";
+      updateTrimSliderUi(false);
+    }
     el.trimStart.focus();
   });
+
+  function parseTsToSec(str) {
+    const t = String(str || "").trim();
+    if (!t) return null;
+    const parts = t.split(":").map((p) => Number(p));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+    if (parts.length === 1) return parts[0];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return null;
+  }
+
+  function syncVisualTrimFromPreview() {
+    if (!el.trimVisualWrap) return;
+    const dur =
+      currentPreviewData && !currentPreviewData.is_playlist
+        ? Math.floor(currentPreviewData.duration || 0)
+        : 0;
+    if (dur <= 0) {
+      el.trimVisualWrap.classList.add("hidden");
+      return;
+    }
+    el.trimVisualWrap.classList.remove("hidden");
+    el.trimRangeStart.max = String(dur);
+    el.trimRangeEnd.max = String(dur);
+    el.trimRangeStart.value = "0";
+    el.trimRangeEnd.value = String(dur);
+    updateTrimSliderUi(false);
+  }
+
+  function updateTrimSliderUi(syncInputs = true) {
+    if (!el.trimRangeStart || !el.trimRangeEnd) return;
+    const max = Math.max(1, Number(el.trimRangeEnd.max) || 100);
+    let s = Number(el.trimRangeStart.value) || 0;
+    let e = Number(el.trimRangeEnd.value) || max;
+    if (s >= e) {
+      s = Math.max(0, e - 1);
+      el.trimRangeStart.value = String(s);
+    }
+    const leftPct = (s / max) * 100;
+    const rightPct = 100 - (e / max) * 100;
+    el.trimSliderFill.style.left = `${leftPct}%`;
+    el.trimSliderFill.style.right = `${rightPct}%`;
+    el.trimDurationLabel.textContent = `Clip: ${formatDuration(s)} – ${formatDuration(e)} (${formatDuration(e - s)})`;
+    if (syncInputs) {
+      el.trimStart.value = s > 0 ? formatDuration(s) : "";
+      el.trimEnd.value = e < max ? formatDuration(e) : "";
+    }
+  }
+
+  function syncTrimSlidersFromInputs() {
+    if (!el.trimVisualWrap || el.trimVisualWrap.classList.contains("hidden")) return;
+    const max = Math.max(1, Number(el.trimRangeEnd.max) || 100);
+    const s = parseTsToSec(el.trimStart.value);
+    const e = parseTsToSec(el.trimEnd.value);
+    el.trimRangeStart.value = String(s !== null ? Math.min(max - 1, Math.max(0, Math.floor(s))) : 0);
+    el.trimRangeEnd.value = String(e !== null ? Math.min(max, Math.max(1, Math.floor(e))) : max);
+    updateTrimSliderUi(false);
+  }
+
+  if (el.trimRangeStart && el.trimRangeEnd) {
+    el.trimRangeStart.addEventListener("input", () => updateTrimSliderUi(true));
+    el.trimRangeEnd.addEventListener("input", () => updateTrimSliderUi(true));
+    el.trimStart.addEventListener("input", syncTrimSlidersFromInputs);
+    el.trimEnd.addEventListener("input", syncTrimSlidersFromInputs);
+  }
+
+  if (el.trimPreviewBtn) {
+    el.trimPreviewBtn.addEventListener("click", () => {
+      const url = (currentPreviewData && currentPreviewData.url) || el.urlInput.value.trim();
+      if (!isYouTubeUrl(url)) return;
+      const startSec = Number(el.trimRangeStart.value) || 0;
+      const endSec = Number(el.trimRangeEnd.value) || 0;
+      const maxSec = Number(el.trimRangeEnd.max) || 0;
+      trimPreviewEndSec = endSec > startSec && endSec < maxSec ? endSec : null;
+      const streamKey = `trim:${url}`;
+      const isAlreadyLoaded = currentlyPlayingFile === streamKey;
+      if (isAlreadyLoaded) {
+        el.libraryAudio.currentTime = startSec;
+        el.libraryAudio.play().catch(() => {});
+        return;
+      }
+      playLibraryFile({
+        filename: streamKey,
+        title: `Clip: ${(currentPreviewData && currentPreviewData.title) || "Preview"}`,
+        url: `/api/stream?url=${encodeURIComponent(url)}`,
+        cover_url: (currentPreviewData && currentPreviewData.thumbnail) || "",
+        isStream: true,
+        isTrimPreview: true,
+      });
+      const seekOnce = () => {
+        el.libraryAudio.currentTime = startSec;
+        el.libraryAudio.removeEventListener("loadedmetadata", seekOnce);
+      };
+      el.libraryAudio.addEventListener("loadedmetadata", seekOnce);
+    });
+  }
 
   el.optThumbnail.addEventListener("change", () => {
     localStorage.setItem("sonivex_thumbnail", el.optThumbnail.checked ? "1" : "0");
@@ -2084,7 +2201,14 @@
   el.libraryAudio.addEventListener("play", updatePlayingRowHighlight);
   el.libraryAudio.addEventListener("playing", updatePlayingRowHighlight);
   el.libraryAudio.addEventListener("pause", updatePlayingRowHighlight);
-  el.libraryAudio.addEventListener("timeupdate", syncCustomPlayerUi);
+  el.libraryAudio.addEventListener("timeupdate", () => {
+    if (trimPreviewEndSec !== null && el.libraryAudio.currentTime >= trimPreviewEndSec) {
+      el.libraryAudio.pause();
+      el.libraryAudio.currentTime = trimPreviewEndSec;
+      trimPreviewEndSec = null;
+    }
+    syncCustomPlayerUi();
+  });
   el.libraryAudio.addEventListener("loadedmetadata", syncCustomPlayerUi);
   el.libraryAudio.addEventListener("volumechange", syncCustomPlayerUi);
   el.libraryAudio.addEventListener("ended", () => {

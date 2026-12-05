@@ -224,30 +224,47 @@
                       </label>
                     </div>
 
-                    <!-- Optional Start / End Trim Row -->
-                    <div class="trim-row hidden" id="trim-row">
-                      <div class="trim-field">
-                        <label for="trim-start">From</label>
-                        <input
-                          id="trim-start"
-                          type="text"
-                          class="trim-input"
-                          placeholder="0:00"
-                          inputmode="numeric"
-                        />
+                    <!-- Optional Start / End Trim Row + Visual Slider -->
+                    <div class="trim-wrap hidden" id="trim-row">
+                      <div class="trim-row">
+                        <div class="trim-field">
+                          <label for="trim-start">From</label>
+                          <input
+                            id="trim-start"
+                            type="text"
+                            class="trim-input"
+                            placeholder="0:00"
+                            inputmode="numeric"
+                          />
+                        </div>
+                        <span class="trim-sep" aria-hidden="true">to</span>
+                        <div class="trim-field">
+                          <label for="trim-end">To</label>
+                          <input
+                            id="trim-end"
+                            type="text"
+                            class="trim-input"
+                            placeholder="3:30 (optional)"
+                            inputmode="numeric"
+                          />
+                        </div>
+                        <button type="button" id="trim-clear-btn" class="trim-clear-btn">Clear</button>
                       </div>
-                      <span class="trim-sep" aria-hidden="true">to</span>
-                      <div class="trim-field">
-                        <label for="trim-end">To</label>
-                        <input
-                          id="trim-end"
-                          type="text"
-                          class="trim-input"
-                          placeholder="3:30 (optional)"
-                          inputmode="numeric"
-                        />
+                      <div id="trim-visual-wrap" class="trim-visual-wrap hidden">
+                        <div class="trim-visual-head">
+                          <span id="trim-duration-label" class="trim-duration-label">Clip: 0:00</span>
+                          <button type="button" id="trim-preview-btn" class="btn btn-secondary btn-sm trim-preview-btn">
+                            Preview Clip
+                          </button>
+                        </div>
+                        <div class="trim-sliders">
+                          <div class="trim-slider-track">
+                            <div id="trim-slider-fill" class="trim-slider-fill"></div>
+                          </div>
+                          <input type="range" id="trim-range-start" class="trim-range" min="0" max="100" value="0" aria-label="Trim start time" />
+                          <input type="range" id="trim-range-end" class="trim-range" min="0" max="100" value="100" aria-label="Trim end time" />
+                        </div>
                       </div>
-                      <button type="button" id="trim-clear-btn" class="trim-clear-btn">Clear</button>
                     </div>
                   </div>
 
