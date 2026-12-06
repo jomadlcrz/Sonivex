@@ -2538,7 +2538,7 @@ body.has-sticky-player .toast-container {
   }
 }
 
-/* Spotify-style Keyboard Shortcuts Modal (Ctrl + / or ?) */
+/* Keyboard Shortcuts Modal (Ctrl + / or ?) */
 body.modal-open {
   overflow: hidden;
 }
@@ -2907,7 +2907,7 @@ body.modal-open {
   }
 }
 
-/* Mobile Slim Sticky Mini-Player + Spotify-style Now Playing Sheet */
+/* Mobile Slim Sticky Mini-Player + Now Playing Sheet */
 .sticky-mini-progress {
   display: none;
   position: absolute;

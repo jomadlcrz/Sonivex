@@ -2456,7 +2456,7 @@
   if (el.sheetCollapseBtn) el.sheetCollapseBtn.addEventListener("click", () => setMobileSheetOpen(false));
   if (el.sheetCloseBtn) el.sheetCloseBtn.addEventListener("click", stopAndClosePlayer);
 
-  // Swipe / drag down to dismiss Mobile Now Playing Sheet (like Spotify Mobile)
+  // Swipe / drag down to dismiss Mobile Now Playing Sheet
   if (el.mobilePlayerSheet) {
     let dragStartY = 0;
     let dragStartTime = 0;
@@ -2675,7 +2675,7 @@
 
   // Global Keyboard Shortcuts (ignored while typing in inputs/textareas/selects)
   document.addEventListener("keydown", (event) => {
-    // Ctrl + / (or Cmd + /) toggles Keyboard Shortcuts modal anywhere (like Spotify)
+    // Ctrl + / (or Cmd + /) toggles Keyboard Shortcuts modal anywhere
     if ((event.ctrlKey || event.metaKey) && event.key === "/") {
       event.preventDefault();
       toggleShortcutsModal();
