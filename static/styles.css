@@ -3161,6 +3161,59 @@ body.modal-open {
   }
 }
 
+/* Tablet Portrait & Mobile Micro-Polish */
+@media (min-width: 641px) and (max-width: 900px) {
+  .sticky-player-meta {
+    flex: 0 1 165px;
+  }
+
+  .sticky-player-scrubber {
+    min-width: 110px;
+  }
+}
+
+@media (max-width: 640px) {
+  .track-actions {
+    gap: 2px;
+  }
+
+  .track-actions .icon-btn {
+    width: 30px;
+    height: 30px;
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .controls-bar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .format-bitrate-wrap {
+    display: contents;
+  }
+
+  .format-bitrate-wrap > .bitrate-group:first-child {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .options-toggle-btn {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  #bitrate-group {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .progress-fill,
   .mini-spinner,
