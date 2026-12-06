@@ -2626,6 +2626,71 @@ body.modal-open {
   color: var(--ink-primary);
 }
 
+.bulk-actions-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+}
+
+.bulk-actions-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bulk-actions-left,
+.bulk-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bulk-count-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bulk-move-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-light);
+}
+
+.bulk-move-input {
+  flex: 1 1 160px;
+  height: 32px;
+  min-height: 32px;
+  font-size: 12.5px;
+}
+
+.track-select-cb {
+  width: 17px;
+  height: 17px;
+  margin: 0 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent-red);
+  cursor: pointer;
+}
+
+.track-row.is-selected {
+  background-color: rgba(201, 42, 42, 0.08);
+}
+
+[data-theme="dark"] .track-row.is-selected {
+  background-color: rgba(255, 61, 61, 0.14);
+}
+
 .shortcuts-modal-header {
   display: flex;
   align-items: flex-start;

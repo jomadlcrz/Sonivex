@@ -993,6 +993,83 @@ def list_removable_drives() -> list[dict[str, Any]]:
     return drives
 
 
+def preview_usb_sync(
+    source_dir: Path,
+    drive_path: str,
+    subfolder: str = "Sonivex Music",
+    dvd_safe: bool = True,
+    exclude_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Read-only diff preview of how many new tracks and bytes are ready to sync to a USB drive."""
+    src_root = source_dir.resolve()
+    usb_root = Path(drive_path).resolve()
+    if not usb_root.exists():
+        raise ValueError(f"USB drive '{drive_path}' is not mounted or accessible.")
+    if src_root.drive and usb_root.drive and src_root.drive.lower() == usb_root.drive.lower():
+        return {
+            "same_drive": True,
+            "new_count": 0,
+            "new_bytes": 0,
+            "up_to_date_count": 0,
+            "total_count": 0,
+            "usb_free_bytes": shutil.disk_usage(usb_root).free,
+            "enough_space": True,
+        }
+    excl = exclude_dir.resolve() if exclude_dir else None
+    clean_sub = re.sub(r"[^A-Za-z0-9 _\-]+", "", subfolder.strip()).strip(" .-_")
+    dest_root = (usb_root / clean_sub) if clean_sub else usb_root
+
+    new_count = 0
+    new_bytes = 0
+    up_to_date = 0
+
+    for src in src_root.rglob("*"):
+        if (
+            not src.is_file()
+            or src.suffix.lower() not in AUDIO_EXTENSIONS
+            or any(part.startswith(".") for part in src.relative_to(src_root).parts)
+            or (excl is not None and src.resolve().is_relative_to(excl))
+        ):
+            continue
+        if not is_valid_audio_file(src):
+            continue
+        rel_parent = src.parent.relative_to(src_root)
+        if dvd_safe:
+            safe_parts = [make_dvd_safe_name(part, max_len=32) for part in rel_parent.parts]
+            target_dir = dest_root.joinpath(*safe_parts) if safe_parts else dest_root
+            dest_stem = make_dvd_safe_name(clean_video_title(src.stem), max_len=64)
+            dest_file = target_dir / f"{dest_stem}{src.suffix.lower()}"
+        else:
+            target_dir = dest_root / rel_parent
+            dest_file = target_dir / src.name
+
+        try:
+            src_size = src.stat().st_size
+        except OSError:
+            continue
+        if dest_file.exists():
+            try:
+                if dest_file.stat().st_size == src_size:
+                    up_to_date += 1
+                    continue
+            except OSError:
+                pass
+        new_count += 1
+        new_bytes += src_size
+
+    free_bytes = shutil.disk_usage(usb_root).free
+    headroom = 16 * 1024 * 1024
+    return {
+        "same_drive": False,
+        "new_count": new_count,
+        "new_bytes": new_bytes,
+        "up_to_date_count": up_to_date,
+        "total_count": new_count + up_to_date,
+        "usb_free_bytes": free_bytes,
+        "enough_space": (new_bytes == 0) or (free_bytes >= new_bytes + headroom),
+    }
+
+
 def sync_library_to_usb(
     source_dir: Path,
     drive_path: str,

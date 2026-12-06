@@ -115,6 +115,17 @@
     librarySearchWrap: document.getElementById("library-search-wrap"),
     librarySearch: document.getElementById("library-search"),
     sortLibraryBtn: document.getElementById("sort-library-btn"),
+    selectModeBtn: document.getElementById("select-mode-btn"),
+    bulkActionsBar: document.getElementById("bulk-actions-bar"),
+    bulkSelectAllBtn: document.getElementById("bulk-select-all-btn"),
+    bulkCountLabel: document.getElementById("bulk-count-label"),
+    bulkMoveBtn: document.getElementById("bulk-move-btn"),
+    bulkZipBtn: document.getElementById("bulk-zip-btn"),
+    bulkDeleteBtn: document.getElementById("bulk-delete-btn"),
+    bulkMoveRow: document.getElementById("bulk-move-row"),
+    bulkMoveInput: document.getElementById("bulk-move-input"),
+    bulkMoveApplyBtn: document.getElementById("bulk-move-apply-btn"),
+    bulkMoveCancelBtn: document.getElementById("bulk-move-cancel-btn"),
     libraryFolders: document.getElementById("library-folders"),
     filterCorruptedBtn: document.getElementById("filter-corrupted-btn"),
     corruptedActionsBar: document.getElementById("corrupted-actions-bar"),
@@ -183,6 +194,9 @@
   let libraryFoldersList = [];
   let selectedFolder = ""; // "" = All, "__root__" = Root only, else subfolder name
   let librarySort = localStorage.getItem("sonivex_sort") || "newest"; // "newest" | "az"
+  let selectMode = false;
+  let selectedTrackFiles = new Set();
+  let lastRenderedLibraryFiles = [];
   let aiChatHistory = []; // [{ role: "user"|"assistant", text, steps? }]
   let lastSearchResults = [];
   let diskFreeBytes = 0;
@@ -2011,6 +2025,7 @@
       files = files.filter((f) => f.filename.toLowerCase().includes(query));
     }
     files = sortLibraryList(files);
+    lastRenderedLibraryFiles = files;
     el.sortLibraryBtn.textContent = librarySort === "az" ? "A–Z" : "Newest";
 
     el.librarySearchWrap.classList.toggle("hidden", allLibraryFiles.length === 0);
@@ -2047,15 +2062,33 @@
       const row = document.createElement("div");
       row.className = "track-row";
       if (file.corrupted) row.classList.add("is-corrupted");
+      if (selectMode && selectedTrackFiles.has(file.filename)) row.classList.add("is-selected");
       row.dataset.filename = file.filename;
 
       const main = document.createElement("div");
       main.className = "track-main";
       main.addEventListener("click", (e) => {
         if (row.classList.contains("is-renaming")) return;
+        if (selectMode) {
+          if (e.target.closest(".track-select-cb")) return;
+          toggleTrackSelection(file.filename, row);
+          return;
+        }
         if (e.target.closest(".play-btn") || e.target.closest(".rename-editor")) return;
         playLibraryFile(file);
       });
+
+      if (selectMode) {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "track-select-cb";
+        cb.checked = selectedTrackFiles.has(file.filename);
+        cb.setAttribute("aria-label", `Select ${file.title}`);
+        cb.addEventListener("change", () => {
+          toggleTrackSelection(file.filename, row, cb.checked);
+        });
+        main.append(cb);
+      }
 
       const playBtn = document.createElement("button");
       playBtn.type = "button";
@@ -2186,6 +2219,7 @@
       driveLabel = data.drive_label || "";
       renderLibrary();
       restoreLastPlayedTrackIfIdle();
+      refreshUsbDiff();
     } catch {
       el.librarySummary.textContent = "Could not load saved files";
     }
@@ -2987,7 +3021,222 @@
       }
       el.syncUsbBtn.disabled = false;
       if (el.ejectUsbBtn) el.ejectUsbBtn.disabled = false;
+      refreshUsbDiff();
     }
+  }
+
+  async function refreshUsbDiff() {
+    if (!el.usbDriveSelect || !el.usbSyncStatus) return;
+    const drivePath = el.usbDriveSelect.value;
+    if (!drivePath) {
+      el.usbSyncStatus.textContent = "Plug in a USB drive to sync new tracks with DVD-safe names & verification.";
+      return;
+    }
+    try {
+      const dvdSafe = Boolean(el.settingsDvdSafe && el.settingsDvdSafe.checked);
+      const q = new URLSearchParams({
+        drive_path: drivePath,
+        subfolder: "Sonivex Music",
+        dvd_safe: dvdSafe ? "true" : "false",
+      });
+      const r = await fetch(`/api/usb/diff?${q.toString()}`);
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.same_drive) {
+        el.usbSyncStatus.textContent =
+          "Output folder is on this same drive — switch Output folder to C: to sync.";
+      } else if (d.new_count === 0) {
+        el.usbSyncStatus.textContent =
+          d.total_count > 0
+            ? `USB is up to date (${d.total_count} ${d.total_count === 1 ? "track" : "tracks"}) · ${formatBytes(d.usb_free_bytes)} free`
+            : `Ready to sync · ${formatBytes(d.usb_free_bytes)} free`;
+      } else {
+        const spaceWarn = d.enough_space ? "" : " — not enough USB space";
+        el.usbSyncStatus.textContent = `${d.new_count} new ${d.new_count === 1 ? "track" : "tracks"} ready to sync (${formatBytes(d.new_bytes)})${spaceWarn} · ${formatBytes(d.usb_free_bytes)} free`;
+      }
+    } catch {
+      // Ignore transient diff errors
+    }
+  }
+
+  if (el.usbDriveSelect) el.usbDriveSelect.addEventListener("change", refreshUsbDiff);
+  if (el.settingsDvdSafe) el.settingsDvdSafe.addEventListener("change", refreshUsbDiff);
+
+  function updateBulkActionsUi() {
+    if (!el.bulkActionsBar) return;
+    el.bulkActionsBar.classList.toggle("hidden", !selectMode);
+    if (el.selectModeBtn) {
+      el.selectModeBtn.textContent = selectMode ? "Done" : "Select";
+      el.selectModeBtn.classList.toggle("btn-primary", selectMode);
+      el.selectModeBtn.classList.toggle("btn-secondary", !selectMode);
+    }
+    const validNames = new Set(allLibraryFiles.map((f) => f.filename));
+    for (const name of Array.from(selectedTrackFiles)) {
+      if (!validNames.has(name)) selectedTrackFiles.delete(name);
+    }
+    const count = selectedTrackFiles.size;
+    if (el.bulkCountLabel) el.bulkCountLabel.textContent = `${count} selected`;
+    if (el.bulkMoveBtn) el.bulkMoveBtn.disabled = count === 0;
+    if (el.bulkZipBtn) el.bulkZipBtn.disabled = count === 0;
+    if (el.bulkDeleteBtn) el.bulkDeleteBtn.disabled = count === 0;
+    if (el.bulkSelectAllBtn) {
+      const visibleCount = lastRenderedLibraryFiles.length;
+      el.bulkSelectAllBtn.textContent =
+        visibleCount > 0 && count >= visibleCount ? "Clear All" : "Select All";
+    }
+    if (count === 0 && el.bulkMoveRow) el.bulkMoveRow.classList.add("hidden");
+  }
+
+  function toggleTrackSelection(filename, rowEl, forceChecked) {
+    const next = typeof forceChecked === "boolean" ? forceChecked : !selectedTrackFiles.has(filename);
+    if (next) selectedTrackFiles.add(filename);
+    else selectedTrackFiles.delete(filename);
+    if (rowEl) {
+      rowEl.classList.toggle("is-selected", next);
+      const cb = rowEl.querySelector(".track-select-cb");
+      if (cb) cb.checked = next;
+    }
+    updateBulkActionsUi();
+  }
+
+  if (el.selectModeBtn) {
+    el.selectModeBtn.addEventListener("click", () => {
+      selectMode = !selectMode;
+      if (!selectMode) {
+        selectedTrackFiles.clear();
+        if (el.bulkMoveRow) el.bulkMoveRow.classList.add("hidden");
+      }
+      updateBulkActionsUi();
+      renderLibrary();
+    });
+  }
+
+  if (el.bulkSelectAllBtn) {
+    el.bulkSelectAllBtn.addEventListener("click", () => {
+      const visible = lastRenderedLibraryFiles;
+      const allSelected = visible.length > 0 && visible.every((f) => selectedTrackFiles.has(f.filename));
+      if (allSelected) {
+        selectedTrackFiles.clear();
+      } else {
+        visible.forEach((f) => selectedTrackFiles.add(f.filename));
+      }
+      updateBulkActionsUi();
+      renderLibrary();
+    });
+  }
+
+  if (el.bulkMoveBtn && el.bulkMoveRow) {
+    el.bulkMoveBtn.addEventListener("click", () => {
+      el.bulkMoveRow.classList.toggle("hidden");
+      if (!el.bulkMoveRow.classList.contains("hidden") && el.bulkMoveInput) {
+        el.bulkMoveInput.value = "";
+        el.bulkMoveInput.focus();
+      }
+    });
+  }
+
+  if (el.bulkMoveCancelBtn && el.bulkMoveRow) {
+    el.bulkMoveCancelBtn.addEventListener("click", () => {
+      el.bulkMoveRow.classList.add("hidden");
+    });
+  }
+
+  if (el.bulkMoveApplyBtn) {
+    el.bulkMoveApplyBtn.addEventListener("click", async () => {
+      const filenames = Array.from(selectedTrackFiles);
+      if (filenames.length === 0) return;
+      const targetFolder = (el.bulkMoveInput && el.bulkMoveInput.value.trim()) || "";
+      el.bulkMoveApplyBtn.disabled = true;
+      try {
+        const r = await fetch("/api/files/bulk-move", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filenames, target_folder: targetFolder }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Move failed.");
+        const destLabel = d.folder || "root folder";
+        showToast(`Moved ${d.moved} ${d.moved === 1 ? "track" : "tracks"} to ${destLabel}`, "success");
+        selectedTrackFiles.clear();
+        if (el.bulkMoveRow) el.bulkMoveRow.classList.add("hidden");
+        selectMode = false;
+        updateBulkActionsUi();
+        await loadLibrary();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Could not move tracks", "error");
+      } finally {
+        el.bulkMoveApplyBtn.disabled = false;
+      }
+    });
+  }
+
+  if (el.bulkZipBtn) {
+    el.bulkZipBtn.addEventListener("click", async () => {
+      const filenames = Array.from(selectedTrackFiles);
+      if (filenames.length === 0) return;
+      el.bulkZipBtn.disabled = true;
+      const orig = el.bulkZipBtn.textContent;
+      el.bulkZipBtn.textContent = "Zipping...";
+      try {
+        const r = await fetch("/api/files/zip-selected", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filenames }),
+        });
+        if (!r.ok) throw new Error("Could not create ZIP.");
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "sonivex-selected.zip";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast(`Downloaded ZIP (${filenames.length} tracks)`, "success");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "ZIP failed", "error");
+      } finally {
+        el.bulkZipBtn.textContent = orig;
+        updateBulkActionsUi();
+      }
+    });
+  }
+
+  if (el.bulkDeleteBtn) {
+    el.bulkDeleteBtn.addEventListener("click", async () => {
+      const filenames = Array.from(selectedTrackFiles);
+      if (filenames.length === 0) return;
+      const ok = await showConfirmModal({
+        title: `Delete ${filenames.length} ${filenames.length === 1 ? "Track" : "Tracks"}?`,
+        message: "Selected audio files will be permanently deleted from your save folder.",
+        confirmText: "Delete Selected",
+        danger: true,
+      });
+      if (!ok) return;
+      if (currentlyPlayingFile && selectedTrackFiles.has(currentlyPlayingFile)) {
+        stopAndClosePlayer();
+      }
+      el.bulkDeleteBtn.disabled = true;
+      try {
+        const r = await fetch("/api/files/bulk-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filenames }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Delete failed.");
+        showToast(`Deleted ${d.deleted} ${d.deleted === 1 ? "track" : "tracks"}`, "info");
+        selectedTrackFiles.clear();
+        selectMode = false;
+        updateBulkActionsUi();
+        await loadLibrary();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Delete failed", "error");
+      } finally {
+        updateBulkActionsUi();
+      }
+    });
   }
 
   async function loadUsbDrives() {

@@ -373,6 +373,14 @@
                   </button>
                   <button
                     type="button"
+                    id="select-mode-btn"
+                    class="btn btn-secondary btn-sm"
+                    title="Select multiple tracks for bulk actions"
+                  >
+                    Select
+                  </button>
+                  <button
+                    type="button"
                     id="filter-corrupted-btn"
                     class="btn btn-danger-ghost btn-sm hidden"
                     title="Show only corrupted/zeroed audio files"
@@ -382,6 +390,43 @@
                 </div>
 
                 <div id="library-folders" class="library-folders hidden" role="tablist" aria-label="Filter by folder"></div>
+
+                <div id="bulk-actions-bar" class="bulk-actions-bar hidden">
+                  <div class="bulk-actions-top">
+                    <div class="bulk-actions-left">
+                      <button type="button" id="bulk-select-all-btn" class="btn btn-secondary btn-sm">
+                        Select All
+                      </button>
+                      <span id="bulk-count-label" class="bulk-count-label">0 selected</span>
+                    </div>
+                    <div class="bulk-actions-right">
+                      <button type="button" id="bulk-move-btn" class="btn btn-secondary btn-sm" disabled>
+                        Move
+                      </button>
+                      <button type="button" id="bulk-zip-btn" class="btn btn-secondary btn-sm" disabled>
+                        ZIP
+                      </button>
+                      <button type="button" id="bulk-delete-btn" class="btn btn-danger-ghost btn-sm" disabled>
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                  <div id="bulk-move-row" class="bulk-move-row hidden">
+                    <input
+                      type="text"
+                      id="bulk-move-input"
+                      class="settings-input bulk-move-input"
+                      placeholder="Folder name (leave blank for root)"
+                      aria-label="Target folder name"
+                    />
+                    <button type="button" id="bulk-move-apply-btn" class="btn btn-primary btn-sm">
+                      Move Here
+                    </button>
+                    <button type="button" id="bulk-move-cancel-btn" class="btn btn-secondary btn-sm">
+                      Cancel
+                    </button>
+                  </div>
+                </div>
 
                 <div id="corrupted-actions-bar" class="corrupted-actions-bar hidden">
                   <span id="corrupted-actions-note" class="corrupted-actions-note">

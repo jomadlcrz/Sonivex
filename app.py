@@ -50,6 +50,7 @@ from yt_to_mp3 import (
     list_removable_drives,
     load_normalized_set,
     parse_timestamp,
+    preview_usb_sync,
     preview_youtube_url,
     record_normalized_file,
     reencode_audio_file,
@@ -1422,6 +1423,110 @@ _reencode_state: dict[str, Any] = {
 @app.get("/api/usb/drives")
 def get_usb_drives() -> dict[str, Any]:
     return {"drives": list_removable_drives()}
+
+
+@app.get("/api/usb/diff")
+def usb_sync_diff(
+    drive_path: str = Query(..., min_length=1),
+    subfolder: str = Query(default="Sonivex Music"),
+    dvd_safe: bool = Query(default=True),
+) -> dict[str, Any]:
+    try:
+        return preview_usb_sync(
+            source_dir=_get_output_dir(),
+            drive_path=drive_path,
+            subfolder=subfolder,
+            dvd_safe=dvd_safe,
+            exclude_dir=_get_backup_dir(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"USB diff failed: {exc}") from exc
+
+
+class BulkFilesRequest(BaseModel):
+    filenames: list[str] = Field(default_factory=list)
+
+
+class BulkMoveRequest(BaseModel):
+    filenames: list[str] = Field(default_factory=list)
+    target_folder: str = ""
+
+
+@app.post("/api/files/bulk-delete")
+def bulk_delete_files(payload: BulkFilesRequest) -> dict[str, Any]:
+    deleted = 0
+    failed = 0
+    for name in payload.filenames:
+        try:
+            path = _resolve_download_file(name)
+            path.unlink()
+            deleted += 1
+        except Exception:
+            failed += 1
+    return {"deleted": deleted, "failed": failed}
+
+
+@app.post("/api/files/bulk-move")
+def bulk_move_files(payload: BulkMoveRequest) -> dict[str, Any]:
+    out_dir = _get_output_dir().resolve()
+    raw_folder = payload.target_folder.strip().strip("/\\")
+    if raw_folder:
+        clean_parts = [
+            _INVALID_NAME_CHARS.sub("", part).strip(" .")
+            for part in re.split(r"[/\\]+", raw_folder)
+            if part.strip() not in ("", ".", "..")
+        ]
+        clean_parts = [p for p in clean_parts if p]
+        if not clean_parts:
+            raise HTTPException(status_code=400, detail="Enter a valid folder name.")
+        dest_dir = out_dir.joinpath(*clean_parts)
+    else:
+        dest_dir = out_dir
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    moved = 0
+    skipped = 0
+    for name in payload.filenames:
+        try:
+            src = _resolve_download_file(name)
+            target = dest_dir / src.name
+            if target.resolve() == src.resolve() or target.exists():
+                skipped += 1
+                continue
+            src.rename(target)
+            moved += 1
+        except Exception:
+            skipped += 1
+    rel_folder = "" if dest_dir.resolve() == out_dir else dest_dir.resolve().relative_to(out_dir).as_posix()
+    return {"moved": moved, "skipped": skipped, "folder": rel_folder}
+
+
+@app.post("/api/files/zip-selected")
+def zip_selected_files(payload: BulkFilesRequest) -> StreamingResponse:
+    resolved: list[tuple[Path, str]] = []
+    out_dir = _get_output_dir().resolve()
+    for name in payload.filenames:
+        try:
+            p = _resolve_download_file(name)
+            rel = p.relative_to(out_dir).as_posix()
+            resolved.append((p, rel))
+        except Exception:
+            continue
+    if not resolved:
+        raise HTTPException(status_code=404, detail="No valid selected audio files found.")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        for path, arcname in resolved:
+            zf.write(path, arcname=arcname)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="sonivex-selected.zip"'},
+    )
 
 
 @app.post("/api/usb/sync")
