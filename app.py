@@ -1456,6 +1456,23 @@ class BulkMoveRequest(BaseModel):
     target_folder: str = ""
 
 
+def _cleanup_sidecar_cover(out_dir: Path, stem: str) -> None:
+    """Remove cached sidecar cover files when no remaining audio track uses this stem."""
+    if not stem:
+        return
+    try:
+        still_used = any(p.stem == stem for p in _iter_audio_files(out_dir))
+        if still_used:
+            return
+        covers_dir = out_dir / ".sonivex_covers"
+        for ext in (".jpg", ".none"):
+            target = covers_dir / f"{stem}{ext}"
+            if target.exists():
+                target.unlink()
+    except OSError:
+        pass
+
+
 @app.post("/api/files/bulk-delete")
 def bulk_delete_files(payload: BulkFilesRequest) -> dict[str, Any]:
     global _settings_rev
@@ -1466,8 +1483,10 @@ def bulk_delete_files(payload: BulkFilesRequest) -> dict[str, Any]:
         try:
             path = _resolve_download_file(name)
             rel = path.relative_to(out_dir).as_posix()
+            stem = path.stem
             path.unlink()
             remove_file_from_archive(out_dir, rel)
+            _cleanup_sidecar_cover(out_dir, stem)
             deleted += 1
         except Exception:
             failed += 1
@@ -1759,8 +1778,10 @@ def delete_file(filename: str) -> dict[str, str]:
     out_dir = _get_output_dir().resolve()
     path = _resolve_download_file(filename)
     rel = path.relative_to(out_dir).as_posix()
+    stem = path.stem
     path.unlink()
     remove_file_from_archive(out_dir, rel)
+    _cleanup_sidecar_cover(out_dir, stem)
     _settings_rev += 1
     return {"deleted": filename}
 
