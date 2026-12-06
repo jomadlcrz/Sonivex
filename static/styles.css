@@ -2635,6 +2635,18 @@ body.modal-open {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.shortcuts-modal-header > div {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.shortcuts-modal-header .icon-btn {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
 .shortcuts-modal-title {
   margin: 0;
   font-size: 20px;
