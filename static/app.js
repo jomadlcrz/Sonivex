@@ -129,6 +129,22 @@
     playerDuration: document.getElementById("player-duration"),
     playerMuteBtn: document.getElementById("player-mute-btn"),
     playerVolume: document.getElementById("player-volume"),
+    stickyMiniProgressFill: document.getElementById("sticky-mini-progress-fill"),
+    mobilePlayerSheet: document.getElementById("mobile-player-sheet"),
+    sheetCollapseBtn: document.getElementById("sheet-collapse-btn"),
+    sheetCloseBtn: document.getElementById("sheet-close-btn"),
+    sheetCoverImg: document.getElementById("sheet-cover-img"),
+    sheetCoverFallback: document.getElementById("sheet-cover-fallback"),
+    sheetTitle: document.getElementById("sheet-title"),
+    sheetSub: document.getElementById("sheet-sub"),
+    sheetSeek: document.getElementById("sheet-seek"),
+    sheetCurrentTime: document.getElementById("sheet-current-time"),
+    sheetDuration: document.getElementById("sheet-duration"),
+    sheetShuffleBtn: document.getElementById("sheet-shuffle-btn"),
+    sheetPrevBtn: document.getElementById("sheet-prev-btn"),
+    sheetPlayBtn: document.getElementById("sheet-play-btn"),
+    sheetNextBtn: document.getElementById("sheet-next-btn"),
+    sheetRepeatBtn: document.getElementById("sheet-repeat-btn"),
     libraryAudio: document.getElementById("library-audio"),
 
     bookmarkletLink: document.getElementById("bookmarklet-link"),
@@ -1332,7 +1348,19 @@
 
   let lastPlayedFileObj = null;
 
+  function setMobileSheetOpen(open) {
+    if (!el.mobilePlayerSheet) return;
+    el.mobilePlayerSheet.style.transition = "";
+    el.mobilePlayerSheet.style.transform = "";
+    el.mobilePlayerSheet.style.opacity = "";
+    el.mobilePlayerSheet.style.borderRadius = "";
+    el.mobilePlayerSheet.style.boxShadow = "";
+    el.mobilePlayerSheet.classList.toggle("hidden", !open);
+    document.body.classList.toggle("modal-open", open);
+  }
+
   function stopAndClosePlayer() {
+    setMobileSheetOpen(false);
     el.libraryAudio.pause();
     el.libraryAudio.removeAttribute("src");
     el.libraryAudio.load();
@@ -1480,6 +1508,25 @@
         el.libraryPlayerThumb.classList.add("hidden");
       }
     }
+    if (el.sheetTitle) el.sheetTitle.textContent = file.title || "Now Playing";
+    if (el.sheetSub) {
+      el.sheetSub.textContent = file.isStream
+        ? "YouTube Preview"
+        : file.folder
+          ? `Saved Audio · ${file.folder}`
+          : "Saved Audio";
+    }
+    if (el.sheetCoverImg && el.sheetCoverFallback) {
+      if (artUrl) {
+        el.sheetCoverImg.src = artUrl;
+        el.sheetCoverImg.classList.remove("hidden");
+        el.sheetCoverFallback.classList.add("hidden");
+      } else {
+        el.sheetCoverImg.removeAttribute("src");
+        el.sheetCoverImg.classList.add("hidden");
+        el.sheetCoverFallback.classList.remove("hidden");
+      }
+    }
     el.libraryAudio.src = file.url;
     el.libraryAudio.currentTime = 0;
     setStickyPlayerVisible(true);
@@ -1504,13 +1551,30 @@
         : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
     }
     const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
-    const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
-    if (el.playerCurrentTime) el.playerCurrentTime.textContent = formatDuration(cur);
-    if (el.playerDuration) el.playerDuration.textContent = dur > 0 ? formatDuration(dur) : "0:00";
+    const cur = Number.isFinite(audio.currentTime) && audio.currentTime > 0 ? audio.currentTime : 0;
+    const curLabel = formatDuration(cur) || "0:00";
+    const durLabel = (dur > 0 && formatDuration(dur)) || "0:00";
+    const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+    if (el.playerCurrentTime) el.playerCurrentTime.textContent = curLabel;
+    if (el.playerDuration) el.playerDuration.textContent = durLabel;
     if (el.playerSeek) {
-      const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
       el.playerSeek.value = String(pct);
       el.playerSeek.style.setProperty("--seek-pct", `${pct}%`);
+    }
+    if (el.stickyMiniProgressFill) {
+      el.stickyMiniProgressFill.style.width = `${pct}%`;
+    }
+    if (el.sheetCurrentTime) el.sheetCurrentTime.textContent = curLabel;
+    if (el.sheetDuration) el.sheetDuration.textContent = durLabel;
+    if (el.sheetSeek) {
+      el.sheetSeek.value = String(pct);
+      el.sheetSeek.style.setProperty("--seek-pct", `${pct}%`);
+    }
+    if (el.sheetPlayBtn) {
+      el.sheetPlayBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+      el.sheetPlayBtn.innerHTML = isPlaying
+        ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
+        : '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
     }
     if (el.playerMuteBtn) {
       const muted = audio.muted || audio.volume === 0;
@@ -2320,37 +2384,54 @@
   el.libraryPlayerClose.addEventListener("click", stopAndClosePlayer);
 
   function syncPlayerModeButtons() {
-    if (el.playerShuffleBtn) {
-      el.playerShuffleBtn.classList.toggle("is-active", shuffleEnabled);
-      el.playerShuffleBtn.title = shuffleEnabled ? "Shuffle: On" : "Shuffle: Off";
-    }
+    [el.playerShuffleBtn, el.sheetShuffleBtn].forEach((btn) => {
+      if (!btn) return;
+      btn.classList.toggle("is-active", shuffleEnabled);
+      btn.title = shuffleEnabled ? "Shuffle: On" : "Shuffle: Off";
+    });
+    const repTitle =
+      repeatMode === "one" ? "Repeat: One" : repeatMode === "all" ? "Repeat: All" : "Repeat: Off";
+    const repSvg = (sz) =>
+      repeatMode === "one"
+        ? `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/><text x="10" y="15" font-size="8" fill="currentColor" stroke="none">1</text></svg>`
+        : `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`;
     if (el.playerRepeatBtn) {
       el.playerRepeatBtn.classList.toggle("is-active", repeatMode !== "off");
-      el.playerRepeatBtn.title =
-        repeatMode === "one" ? "Repeat: One" : repeatMode === "all" ? "Repeat: All" : "Repeat: Off";
-      el.playerRepeatBtn.innerHTML =
-        repeatMode === "one"
-          ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/><text x="10" y="15" font-size="8" fill="currentColor" stroke="none">1</text></svg>'
-          : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>';
+      el.playerRepeatBtn.title = repTitle;
+      el.playerRepeatBtn.innerHTML = repSvg(14);
+    }
+    if (el.sheetRepeatBtn) {
+      el.sheetRepeatBtn.classList.toggle("is-active", repeatMode !== "off");
+      el.sheetRepeatBtn.title = repTitle;
+      el.sheetRepeatBtn.innerHTML = repSvg(18);
     }
   }
   syncPlayerModeButtons();
 
-  if (el.playerShuffleBtn) {
-    el.playerShuffleBtn.addEventListener("click", () => {
-      shuffleEnabled = !shuffleEnabled;
-      localStorage.setItem("sonivex_shuffle", shuffleEnabled ? "1" : "0");
-      syncPlayerModeButtons();
-      showToast(`Shuffle ${shuffleEnabled ? "On" : "Off"}`, "info", 1800);
-    });
-  }
-  if (el.playerRepeatBtn) {
-    el.playerRepeatBtn.addEventListener("click", () => {
-      repeatMode = repeatMode === "off" ? "all" : repeatMode === "all" ? "one" : "off";
-      localStorage.setItem("sonivex_repeat", repeatMode);
-      syncPlayerModeButtons();
-      showToast(`Repeat: ${repeatMode.toUpperCase()}`, "info", 1800);
-    });
+  const handleToggleShuffle = () => {
+    shuffleEnabled = !shuffleEnabled;
+    localStorage.setItem("sonivex_shuffle", shuffleEnabled ? "1" : "0");
+    syncPlayerModeButtons();
+    showToast(`Shuffle ${shuffleEnabled ? "On" : "Off"}`, "info", 1800);
+  };
+  const handleCycleRepeat = () => {
+    repeatMode = repeatMode === "off" ? "all" : repeatMode === "all" ? "one" : "off";
+    localStorage.setItem("sonivex_repeat", repeatMode);
+    syncPlayerModeButtons();
+    showToast(`Repeat: ${repeatMode.toUpperCase()}`, "info", 1800);
+  };
+  if (el.playerShuffleBtn) el.playerShuffleBtn.addEventListener("click", handleToggleShuffle);
+  if (el.sheetShuffleBtn) el.sheetShuffleBtn.addEventListener("click", handleToggleShuffle);
+  if (el.playerRepeatBtn) el.playerRepeatBtn.addEventListener("click", handleCycleRepeat);
+  if (el.sheetRepeatBtn) el.sheetRepeatBtn.addEventListener("click", handleCycleRepeat);
+
+  function handleMiniPlayerTap() {
+    if (!currentlyPlayingFile) return;
+    if (window.matchMedia("(max-width: 640px)").matches) {
+      setMobileSheetOpen(true);
+      return;
+    }
+    jumpToActiveTrack();
   }
 
   function jumpToActiveTrack() {
@@ -2369,8 +2450,102 @@
       match.classList.add("is-jump-flash");
     }
   }
-  if (el.playerMetaJump) el.playerMetaJump.addEventListener("click", jumpToActiveTrack);
-  if (el.libraryPlayerThumb) el.libraryPlayerThumb.addEventListener("click", jumpToActiveTrack);
+  if (el.playerMetaJump) el.playerMetaJump.addEventListener("click", handleMiniPlayerTap);
+  if (el.libraryPlayerThumb) el.libraryPlayerThumb.addEventListener("click", handleMiniPlayerTap);
+
+  if (el.sheetCollapseBtn) el.sheetCollapseBtn.addEventListener("click", () => setMobileSheetOpen(false));
+  if (el.sheetCloseBtn) el.sheetCloseBtn.addEventListener("click", stopAndClosePlayer);
+
+  // Swipe / drag down to dismiss Mobile Now Playing Sheet (like Spotify Mobile)
+  if (el.mobilePlayerSheet) {
+    let dragStartY = 0;
+    let dragStartTime = 0;
+    let dragDeltaY = 0;
+    let isDraggingSheet = false;
+
+    el.mobilePlayerSheet.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length !== 1) return;
+        if (e.target && e.target.closest('input[type="range"]')) return;
+        if (el.mobilePlayerSheet.scrollTop > 0) return;
+        dragStartY = e.touches[0].clientY;
+        dragStartTime = performance.now();
+        dragDeltaY = 0;
+        isDraggingSheet = true;
+        el.mobilePlayerSheet.style.transition = "none";
+      },
+      { passive: true }
+    );
+
+    el.mobilePlayerSheet.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!isDraggingSheet || e.touches.length !== 1) return;
+        const dy = e.touches[0].clientY - dragStartY;
+        if (dy <= 0) {
+          dragDeltaY = 0;
+          el.mobilePlayerSheet.style.transform = "";
+          el.mobilePlayerSheet.style.borderRadius = "";
+          el.mobilePlayerSheet.style.boxShadow = "";
+          return;
+        }
+        e.preventDefault();
+        dragDeltaY = dy;
+        const radius = Math.min(22, Math.round(dy * 0.25));
+        el.mobilePlayerSheet.style.transform = `translateY(${dy}px)`;
+        el.mobilePlayerSheet.style.borderRadius = `${radius}px ${radius}px 0 0`;
+        el.mobilePlayerSheet.style.boxShadow = "0 -12px 32px rgba(0, 0, 0, 0.28)";
+      },
+      { passive: false }
+    );
+
+    const finishSheetDrag = () => {
+      if (!isDraggingSheet) return;
+      isDraggingSheet = false;
+      const elapsed = Math.max(1, performance.now() - dragStartTime);
+      const velocity = dragDeltaY / elapsed;
+      if (dragDeltaY >= 110 || (dragDeltaY > 45 && velocity > 0.55)) {
+        el.mobilePlayerSheet.style.transition = "transform 0.2s ease-out";
+        el.mobilePlayerSheet.style.transform = "translateY(100%)";
+        el.mobilePlayerSheet.style.borderRadius = "22px 22px 0 0";
+        setTimeout(() => setMobileSheetOpen(false), 200);
+      } else {
+        el.mobilePlayerSheet.style.transition = "transform 0.2s ease-out, border-radius 0.2s ease-out";
+        el.mobilePlayerSheet.style.transform = "translateY(0)";
+        el.mobilePlayerSheet.style.borderRadius = "0px";
+        el.mobilePlayerSheet.style.boxShadow = "";
+      }
+      dragDeltaY = 0;
+    };
+
+    el.mobilePlayerSheet.addEventListener("touchend", finishSheetDrag, { passive: true });
+    el.mobilePlayerSheet.addEventListener("touchcancel", finishSheetDrag, { passive: true });
+  }
+  if (el.sheetPrevBtn) el.sheetPrevBtn.addEventListener("click", () => playAdjacentTrack(-1));
+  if (el.sheetNextBtn) el.sheetNextBtn.addEventListener("click", () => playAdjacentTrack(1));
+  if (el.sheetPlayBtn) {
+    el.sheetPlayBtn.addEventListener("click", () => {
+      if (!currentlyPlayingFile) return;
+      if (el.libraryAudio.paused || el.libraryAudio.ended) {
+        if (el.libraryAudio.ended) el.libraryAudio.currentTime = 0;
+        el.libraryAudio.play().catch(() => {});
+      } else {
+        el.libraryAudio.pause();
+      }
+    });
+  }
+  if (el.sheetSeek) {
+    el.sheetSeek.addEventListener("input", () => {
+      const dur = el.libraryAudio.duration;
+      const pct = Number(el.sheetSeek.value) || 0;
+      el.sheetSeek.style.setProperty("--seek-pct", `${pct}%`);
+      if (Number.isFinite(dur) && dur > 0) {
+        el.libraryAudio.currentTime = (pct / 100) * dur;
+        syncCustomPlayerUi();
+      }
+    });
+  }
 
   // Restore saved volume (ignore null/0 so fresh sessions never start muted)
   const rawSavedVol = localStorage.getItem("sonivex_volume");
@@ -2516,7 +2691,9 @@
         target.isContentEditable);
 
     if (event.key === "Escape") {
-      if (el.shortcutsModal && !el.shortcutsModal.classList.contains("hidden")) {
+      if (el.mobilePlayerSheet && !el.mobilePlayerSheet.classList.contains("hidden")) {
+        setMobileSheetOpen(false);
+      } else if (el.shortcutsModal && !el.shortcutsModal.classList.contains("hidden")) {
         toggleShortcutsModal(false);
       } else if (!el.viewSettings.classList.contains("hidden")) {
         switchTab("convert");
