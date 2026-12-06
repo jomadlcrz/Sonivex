@@ -77,6 +77,15 @@ _VARIANT_KEYWORDS = {
     "orchestral",
     "piano",
     "guitar",
+    "session",
+    "sessions",
+    "acapella",
+    "cappella",
+    "stripped",
+    "lofi",
+    "8d",
+    "clean",
+    "explicit",
 }
 _NOISE_WORDS = {
     "official",
@@ -95,6 +104,11 @@ _NOISE_WORDS = {
     "1080p",
     "720p",
     "remastered",
+    "ft",
+    "feat",
+    "featuring",
+    "vevo",
+    "topic",
 }
 
 
@@ -205,25 +219,28 @@ def _sanitize_embedded_tags(
         pass
 
 
-def _normalize_title_tokens(title: str) -> tuple[str, set[str], set[str]]:
-    """Return (sorted_core_string, core_word_set, variant_word_set) for fuzzy matching."""
-    cleaned = clean_video_title(title).lower()
-    words = _WORD_RE.findall(cleaned)
+def _normalize_title_tokens(title: str) -> tuple[str, set[str], set[str], set[str]]:
+    """Return (sorted_core_multiset_str, core_word_set, variant_word_set, number_tokens)."""
+    cleaned = clean_video_title(title)
+    ascii_text = unicodedata.normalize("NFKD", cleaned).encode("ascii", "ignore").decode("ascii").lower()
+    words = _WORD_RE.findall(ascii_text)
     word_set = set(words)
     variants = word_set & _VARIANT_KEYWORDS
     core = [w for w in words if w not in _NOISE_WORDS]
     if not core:
         core = words
     core_set = set(core)
-    sorted_str = " ".join(sorted(core_set))
-    return sorted_str, core_set, variants
+    numbers = {w for w in core if any(ch.isdigit() for ch in w)}
+    # Keep word multiplicity (so "Please Please Please" != "Please") while staying order-insensitive
+    sorted_str = " ".join(sorted(core))
+    return sorted_str, core_set, variants, numbers
 
 
 def find_duplicate_file(title: str, directory: Path) -> Path | None:
     """Return an existing audio file in `directory` that matches `title` (word-accurate fuzzy match)."""
     if not title or not directory.exists():
         return None
-    in_sorted, in_words, in_variants = _normalize_title_tokens(title)
+    in_sorted, in_words, in_variants, in_nums = _normalize_title_tokens(title)
     if not in_sorted:
         return None
 
@@ -233,18 +250,21 @@ def find_duplicate_file(title: str, directory: Path) -> Path | None:
     for path in directory.iterdir():
         if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
             continue
-        ex_sorted, ex_words, ex_variants = _normalize_title_tokens(path.stem)
+        ex_sorted, ex_words, ex_variants, ex_nums = _normalize_title_tokens(path.stem)
         if not ex_sorted:
             continue
-        # Never treat a remix/live/acoustic/etc. as a duplicate of the original (or vice versa)
+        # Never treat a remix/live/acoustic/sessions/etc. as a duplicate of the original (or vice versa)
         if in_variants != ex_variants:
             continue
+        # Never treat different numbered parts/volumes/decades (e.g. Vol 1 vs Vol 2, 70s vs 80s) as duplicates
+        if in_nums != ex_nums:
+            continue
 
-        # Exact normalized word-set match (handles punctuation, word order, Official Video/Lyrics tags)
-        if in_sorted == ex_sorted or in_words == ex_words:
+        # Exact normalized word-multiset match (handles punctuation, accents, word order, Official Video/Lyrics/ft.)
+        if in_sorted == ex_sorted:
             return path
 
-        # For multi-word titles (4+ words), allow high word-level overlap (e.g. "ft." / extra artist credit),
+        # For longer multi-word titles (4+ unique words), allow high word-level overlap (e.g. extra artist credit),
         # but never match purely on character similarity (avoids "Paraluman" vs "Paralumbay" false positives).
         union = in_words | ex_words
         jaccard = (len(in_words & ex_words) / len(union)) if union else 0.0
