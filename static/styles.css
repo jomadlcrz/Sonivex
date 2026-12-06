@@ -558,6 +558,7 @@ body {
 
 .settings-input:focus {
   border-color: var(--ink-primary);
+  box-shadow: 0 0 0 1px var(--ink-primary);
   background-color: var(--bg-white);
 }
 
@@ -608,6 +609,7 @@ body {
 
 .settings-select:focus {
   border-color: var(--ink-primary);
+  box-shadow: 0 0 0 1px var(--ink-primary);
   background-color: var(--bg-white);
 }
 
@@ -752,6 +754,7 @@ body {
 
 .ai-input:focus {
   border-color: var(--ink-primary);
+  box-shadow: 0 0 0 1px var(--ink-primary);
   background-color: var(--bg-white);
 }
 
