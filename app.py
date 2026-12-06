@@ -39,6 +39,7 @@ from yt_to_mp3 import (
     AlreadyDownloaded,
     ConversionCancelled,
     download_mp3,
+    eject_removable_drive,
     get_audio_stream_info,
     get_ffmpeg_path,
     get_ytdlp_version,
@@ -196,6 +197,10 @@ class UsbSyncRequest(BaseModel):
     drive_path: str
     subfolder: str = "Sonivex Music"
     dvd_safe: bool = True
+
+
+class UsbEjectRequest(BaseModel):
+    drive_path: str
 
 
 class ReencodeRequest(BaseModel):
@@ -1289,6 +1294,16 @@ def usb_sync(payload: UsbSyncRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"USB sync failed: {exc}") from exc
+
+
+@app.post("/api/usb/eject")
+def usb_eject(payload: UsbEjectRequest) -> dict[str, Any]:
+    try:
+        return eject_removable_drive(payload.drive_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"USB eject failed: {exc}") from exc
 
 
 @app.get("/api/files/reencode/status")

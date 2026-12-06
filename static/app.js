@@ -49,6 +49,7 @@
     usbDriveSelect: document.getElementById("usb-drive-select"),
     refreshUsbBtn: document.getElementById("refresh-usb-btn"),
     syncUsbBtn: document.getElementById("sync-usb-btn"),
+    ejectUsbBtn: document.getElementById("eject-usb-btn"),
     usbSyncStatus: document.getElementById("usb-sync-status"),
     reencodeLibraryBtn: document.getElementById("reencode-library-btn"),
     reencodeStatusText: document.getElementById("reencode-status-text"),
@@ -191,6 +192,8 @@
   let savedSettingsSnapshot = "";
   let pendingTabAfterUnsaved = null;
   let reencodePollTimer = null;
+  let lastTrackRestored = false;
+  let lastSavedTimeTick = 0;
 
   if (localStorage.getItem("sonivex_thumbnail") === "0") el.optThumbnail.checked = false;
   if (localStorage.getItem("sonivex_metadata") === "0") el.optMetadata.checked = false;
@@ -1420,8 +1423,83 @@
     document.body.classList.toggle("modal-open", open);
   }
 
+  function saveLastTrackState(filename, timeSec = 0) {
+    if (!filename || filename.startsWith("stream:") || filename.startsWith("trim:")) return;
+    try {
+      localStorage.setItem(
+        "sonivex_last_track",
+        JSON.stringify({ filename, time: Math.max(0, Math.floor(timeSec || 0)) })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function clearLastTrackState() {
+    try {
+      localStorage.removeItem("sonivex_last_track");
+    } catch {
+      // Ignore
+    }
+  }
+
+  function restoreLastPlayedTrackIfIdle() {
+    if (lastTrackRestored || currentlyPlayingFile) return;
+    lastTrackRestored = true;
+    try {
+      const raw = localStorage.getItem("sonivex_last_track");
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved || !saved.filename) return;
+      const match = allLibraryFiles.find((f) => f.filename === saved.filename && !f.corrupted);
+      if (!match) return;
+      currentlyPlayingFile = match.filename;
+      lastPlayedFileObj = match;
+      el.libraryPlayerTitle.textContent = match.title;
+      const artUrl = match.cover_url || "";
+      if (el.libraryPlayerThumb) {
+        if (artUrl) {
+          el.libraryPlayerThumb.src = artUrl;
+          el.libraryPlayerThumb.classList.remove("hidden");
+        } else {
+          el.libraryPlayerThumb.classList.add("hidden");
+        }
+      }
+      if (el.sheetTitle) el.sheetTitle.textContent = match.title;
+      if (el.sheetSub) el.sheetSub.textContent = match.folder ? `Saved Audio · ${match.folder}` : "Saved Audio";
+      if (el.sheetCoverImg && el.sheetCoverFallback) {
+        if (artUrl) {
+          el.sheetCoverImg.src = artUrl;
+          el.sheetCoverImg.classList.remove("hidden");
+          el.sheetCoverFallback.classList.add("hidden");
+        } else {
+          el.sheetCoverImg.classList.add("hidden");
+          el.sheetCoverFallback.classList.remove("hidden");
+        }
+      }
+      el.libraryAudio.src = match.url;
+      const resumeSec = Number(saved.time) || 0;
+      if (resumeSec > 0) {
+        const applyResume = () => {
+          if (Number.isFinite(el.libraryAudio.duration) && resumeSec < el.libraryAudio.duration - 2) {
+            el.libraryAudio.currentTime = resumeSec;
+          }
+          syncCustomPlayerUi();
+          el.libraryAudio.removeEventListener("loadedmetadata", applyResume);
+        };
+        el.libraryAudio.addEventListener("loadedmetadata", applyResume);
+      }
+      setStickyPlayerVisible(true);
+      updateMediaSession(match);
+      updatePlayingRowHighlight();
+    } catch {
+      // Ignore malformed stored state
+    }
+  }
+
   function stopAndClosePlayer() {
     setMobileSheetOpen(false);
+    clearLastTrackState();
     el.libraryAudio.pause();
     el.libraryAudio.removeAttribute("src");
     el.libraryAudio.load();
@@ -1592,6 +1670,7 @@
     el.libraryAudio.currentTime = 0;
     setStickyPlayerVisible(true);
     updateMediaSession(file);
+    saveLastTrackState(file.filename, 0);
     if (file.isStream) {
       showToast("Loading audio preview...", "info", 2000);
     }
@@ -2037,6 +2116,7 @@
       diskFreeBytes = data.disk_free_bytes || 0;
       driveLabel = data.drive_label || "";
       renderLibrary();
+      restoreLastPlayedTrackIfIdle();
     } catch {
       el.librarySummary.textContent = "Could not load saved files";
     }
@@ -2670,6 +2750,7 @@
   });
   el.libraryAudio.addEventListener("pause", () => {
     syncMediaSessionState();
+    if (currentlyPlayingFile) saveLastTrackState(currentlyPlayingFile, el.libraryAudio.currentTime);
     updatePlayingRowHighlight();
   });
   el.libraryAudio.addEventListener("timeupdate", () => {
@@ -2677,6 +2758,11 @@
       el.libraryAudio.pause();
       el.libraryAudio.currentTime = trimPreviewEndSec;
       trimPreviewEndSec = null;
+    }
+    const now = Date.now();
+    if (currentlyPlayingFile && now - lastSavedTimeTick >= 5000) {
+      lastSavedTimeTick = now;
+      saveLastTrackState(currentlyPlayingFile, el.libraryAudio.currentTime);
     }
     syncCustomPlayerUi();
   });
@@ -2793,6 +2879,7 @@
         opt.textContent = "No removable USB drives detected";
         el.usbDriveSelect.append(opt);
         el.syncUsbBtn.disabled = true;
+        if (el.ejectUsbBtn) el.ejectUsbBtn.disabled = true;
       } else {
         drives.forEach((dr) => {
           const opt = document.createElement("option");
@@ -2801,6 +2888,7 @@
           el.usbDriveSelect.append(opt);
         });
         el.syncUsbBtn.disabled = false;
+        if (el.ejectUsbBtn) el.ejectUsbBtn.disabled = false;
       }
     } catch {
       // Ignore
@@ -2808,6 +2896,32 @@
   }
 
   if (el.refreshUsbBtn) el.refreshUsbBtn.addEventListener("click", loadUsbDrives);
+  if (el.ejectUsbBtn) {
+    el.ejectUsbBtn.addEventListener("click", async () => {
+      const drivePath = el.usbDriveSelect.value;
+      if (!drivePath) return;
+      el.ejectUsbBtn.disabled = true;
+      el.ejectUsbBtn.textContent = "Ejecting...";
+      try {
+        const r = await fetch("/api/usb/eject", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ drive_path: drivePath }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Could not eject USB drive.");
+        el.usbSyncStatus.textContent = `Safely ejected ${d.label} (${d.ejected}). You can unplug it now.`;
+        showToast(`Safely ejected ${d.label} (${d.ejected})`, "success", 4000);
+        setTimeout(loadUsbDrives, 1200);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not eject USB drive.";
+        showToast(msg, "error", 4500);
+      } finally {
+        el.ejectUsbBtn.disabled = false;
+        el.ejectUsbBtn.textContent = "Eject";
+      }
+    });
+  }
   if (el.syncUsbBtn) {
     el.syncUsbBtn.addEventListener("click", async () => {
       const drivePath = el.usbDriveSelect.value;

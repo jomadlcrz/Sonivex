@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/styles.css?v=21" />
+    <link rel="stylesheet" href="/static/styles.css?v=22" />
     <script>
       if (localStorage.getItem("sonivex_theme") === "dark") {
         document.documentElement.setAttribute("data-theme", "dark");
@@ -462,6 +462,9 @@
                     <button type="button" id="sync-usb-btn" class="btn btn-primary btn-sm">
                       Sync USB
                     </button>
+                    <button type="button" id="eject-usb-btn" class="btn btn-secondary btn-sm" title="Safely eject USB drive">
+                      Eject
+                    </button>
                   </div>
                   <div id="usb-sync-status" class="archive-hint">Plug in a USB drive to sync new tracks with DVD-safe names &amp; verification.</div>
                 </div>
@@ -850,6 +853,6 @@
     <!-- Live Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
-    <script src="/static/app.js?v=21"></script>
+    <script src="/static/app.js?v=22"></script>
   </body>
 </html>

@@ -1099,6 +1099,40 @@ def sync_library_to_usb(
     }
 
 
+def eject_removable_drive(drive_path: str) -> dict[str, Any]:
+    """Safely eject a removable USB drive using Windows Shell Eject (or diskutil/umount)."""
+    drives = list_removable_drives()
+    target = Path(drive_path).resolve()
+    match = next((d for d in drives if Path(d["path"]).resolve() == target), None)
+    if not match:
+        raise ValueError(f"'{drive_path}' is not an active removable USB drive.")
+
+    if sys.platform == "win32":
+        letter = match["letter"]  # e.g. "D:"
+        ps = (
+            f"$sh = New-Object -ComObject Shell.Application; "
+            f"$item = $sh.Namespace(17).ParseName('{letter}'); "
+            f"if (-not $item) {{ exit 2 }}; "
+            f"$item.InvokeVerb('Eject')"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            creationflags=creationflags,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError("Could not eject USB drive — make sure no files on it are open.")
+    elif sys.platform == "darwin":
+        subprocess.run(["diskutil", "eject", str(target)], check=True, timeout=15)
+    else:
+        subprocess.run(["umount", str(target)], check=True, timeout=15)
+
+    return {"ejected": match["letter"], "label": match["label"]}
+
+
 def reencode_audio_file(
     path: Path,
     bitrate: str = "320",
