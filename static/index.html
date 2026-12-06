@@ -19,6 +19,7 @@
     </script>
   </head>
   <body>
+    <a href="#main-content" class="skip-link">Skip to main content</a>
     <div class="app-shell">
       <!-- Clean Top Header with Centered Workspace Tabs -->
       <header class="site-header">
@@ -89,7 +90,7 @@
         </div>
       </header>
 
-      <main class="main-content">
+      <main id="main-content" class="main-content" tabindex="-1">
         <div class="container">
           <!-- Error-only Engine Banner (stays hidden when healthy) -->
           <div class="info-banner is-error hidden" id="status-banner" role="alert" aria-live="polite">
@@ -101,6 +102,7 @@
 
           <!-- MAIN WORKSPACE VIEW (Convert & AI DJ share the 2-column layout with Saved Audio) -->
           <div id="view-workspace" class="workspace-grid">
+            <h1 class="sr-only">Sonivex Local — YouTube to Audio Converter</h1>
             <!-- Left Column -->
             <div class="workspace-primary">
               <!-- TAB 1: Minimal Sonivex Converter Card -->
@@ -114,6 +116,7 @@
                         type="text"
                         class="url-input"
                         placeholder="YouTube link or search a song..."
+                        aria-label="YouTube link or search a song"
                         autocomplete="off"
                         autofocus
                       />
@@ -310,6 +313,7 @@
                     type="text"
                     class="ai-input"
                     placeholder="Ask AI DJ for a playlist or task..."
+                    aria-label="Ask AI DJ for a playlist or task"
                   />
                   <button type="submit" id="ai-run-btn" class="btn btn-primary btn-sm ai-run-btn">
                     Ask AI
@@ -356,6 +360,7 @@
                     type="search"
                     class="library-search-input"
                     placeholder="Filter saved tracks..."
+                    aria-label="Filter saved tracks"
                     autocomplete="off"
                   />
                   <button
