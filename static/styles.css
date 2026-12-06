@@ -3214,6 +3214,12 @@ body.modal-open {
   }
 }
 
+.settings-divider {
+  height: 1px;
+  background-color: var(--border-subtle);
+  margin: 14px 0;
+}
+
 /* Unsaved Settings Confirmation Modal */
 .unsaved-modal-card {
   max-width: 400px;

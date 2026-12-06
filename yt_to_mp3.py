@@ -8,11 +8,13 @@ skipping via archive, browser cookies, and title cleanup.
 
 from __future__ import annotations
 
+import ctypes
 import difflib
 import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -30,6 +32,7 @@ ALLOWED_FORMATS = ("mp3", "m4a", "wav")
 ALLOWED_COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave")
 AUDIO_EXTENSIONS = {".mp3", ".m4a", ".wav"}
 ARCHIVE_FILENAME = ".sonivex_archive.txt"
+NORMALIZED_FILENAME = ".sonivex_normalized.txt"
 YOUTUBE_HOSTS = {
     "youtube.com",
     "www.youtube.com",
@@ -512,6 +515,42 @@ def _copy_and_verify(src: Path, dest: Path) -> None:
         )
 
 
+def _norm_signature(path: Path, root: Path) -> str:
+    st = path.stat()
+    rel = path.resolve().relative_to(root.resolve()).as_posix()
+    return f"{rel}|{st.st_size}|{int(st.st_mtime)}"
+
+
+def load_normalized_set(root: Path) -> set[str]:
+    marker = root.resolve() / NORMALIZED_FILENAME
+    if not marker.exists():
+        return set()
+    try:
+        return {line.strip() for line in marker.read_text(encoding="utf-8").splitlines() if line.strip()}
+    except OSError:
+        return set()
+
+
+def record_normalized_file(path: Path, root: Path) -> None:
+    try:
+        sig = _norm_signature(path, root)
+        marker = root.resolve() / NORMALIZED_FILENAME
+        existing = load_normalized_set(root)
+        if sig not in existing:
+            with marker.open("a", encoding="utf-8") as fh:
+                fh.write(sig + "\n")
+    except OSError:
+        pass
+
+
+def is_file_normalized(path: Path, root: Path, normalized_set: set[str] | None = None) -> bool:
+    try:
+        sigs = normalized_set if normalized_set is not None else load_normalized_set(root)
+        return _norm_signature(path, root) in sigs
+    except OSError:
+        return False
+
+
 def _save_sidecar_cover(out_dir: Path, stem: str, thumb_url: str) -> None:
     """Best-effort save of a track's cover thumbnail into hidden .sonivex_covers/ for UI display."""
     if not thumb_url or not stem:
@@ -864,6 +903,8 @@ def download_mp3(
                 )
 
             stat = final_file.stat()
+            if normalize_audio and fmt == "mp3":
+                record_normalized_file(final_file, out_path)
             thumb_url = _pick_thumbnail(meta) or state.get("thumbnail", "")
             if thumb_url:
                 _save_sidecar_cover(out_path, final_file.stem, thumb_url)
@@ -894,6 +935,244 @@ def download_mp3(
     finally:
         if staging_ctx is not None:
             staging_ctx.cleanup()
+
+
+def list_removable_drives() -> list[dict[str, Any]]:
+    """Detect plugged-in removable USB drives (Windows GetDriveTypeW == 2)."""
+    drives: list[dict[str, Any]] = []
+    if sys.platform == "win32":
+        kernel32 = ctypes.windll.kernel32
+        bitmask = kernel32.GetLogicalDrives()
+        for idx in range(26):
+            if not (bitmask & (1 << idx)):
+                continue
+            letter = chr(ord("A") + idx)
+            root = f"{letter}:\\"
+            if kernel32.GetDriveTypeW(root) != 2:
+                continue
+            vol_buf = ctypes.create_unicode_buffer(261)
+            label = ""
+            try:
+                if kernel32.GetVolumeInformationW(root, vol_buf, 261, None, None, None, None, 0):
+                    label = vol_buf.value.strip()
+            except Exception:
+                pass
+            try:
+                usage = shutil.disk_usage(root)
+                free_b, total_b = usage.free, usage.total
+            except OSError:
+                continue
+            drives.append(
+                {
+                    "path": root,
+                    "letter": f"{letter}:",
+                    "label": label or f"USB Drive ({letter}:)",
+                    "free_bytes": free_b,
+                    "total_bytes": total_b,
+                }
+            )
+    else:
+        for base in (Path("/Volumes"), Path("/media"), Path("/run/media")):
+            if not base.exists():
+                continue
+            for item in base.iterdir():
+                if item.is_dir():
+                    try:
+                        usage = shutil.disk_usage(item)
+                        drives.append(
+                            {
+                                "path": str(item),
+                                "letter": item.name,
+                                "label": item.name,
+                                "free_bytes": usage.free,
+                                "total_bytes": usage.total,
+                            }
+                        )
+                    except OSError:
+                        pass
+    return drives
+
+
+def sync_library_to_usb(
+    source_dir: Path,
+    drive_path: str,
+    subfolder: str = "Sonivex Music",
+    dvd_safe: bool = True,
+    exclude_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Copy new/missing valid audio tracks to a USB drive with fsync + post-write zero-byte verification."""
+    src_root = source_dir.resolve()
+    usb_root = Path(drive_path).resolve()
+    if not usb_root.exists():
+        raise ValueError(f"USB drive '{drive_path}' is not mounted or accessible.")
+    if src_root.drive and usb_root.drive and src_root.drive.lower() == usb_root.drive.lower():
+        raise ValueError(
+            f"Output folder is already on {src_root.drive} — switch Output folder to another drive (e.g. C:) before syncing to USB."
+        )
+    excl = exclude_dir.resolve() if exclude_dir else None
+
+    clean_sub = re.sub(r"[^A-Za-z0-9 _\-]+", "", subfolder.strip()).strip(" .-_")
+    dest_root = (usb_root / clean_sub) if clean_sub else usb_root
+
+    files = sorted(
+        (
+            p
+            for p in src_root.rglob("*")
+            if p.is_file()
+            and p.suffix.lower() in AUDIO_EXTENSIONS
+            and not any(part.startswith(".") for part in p.relative_to(src_root).parts)
+            and (excl is None or not p.resolve().is_relative_to(excl))
+        ),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+
+    # Pre-plan copies and check USB free space before writing any file
+    plan: list[tuple[Path, Path, int]] = []
+    skipped = 0
+    verified = 0
+    failed = 0
+    needed_bytes = 0
+
+    for src in files:
+        if not is_valid_audio_file(src):
+            failed += 1
+            continue
+        rel_parent = src.parent.relative_to(src_root)
+        if dvd_safe:
+            safe_parts = [make_dvd_safe_name(part, max_len=32) for part in rel_parent.parts]
+            target_dir = dest_root.joinpath(*safe_parts) if safe_parts else dest_root
+            dest_stem = make_dvd_safe_name(clean_video_title(src.stem), max_len=64)
+            dest_file = target_dir / f"{dest_stem}{src.suffix.lower()}"
+        else:
+            target_dir = dest_root / rel_parent
+            dest_file = target_dir / src.name
+
+        src_size = src.stat().st_size
+        if dest_file.exists() and dest_file.stat().st_size == src_size and is_valid_audio_file(dest_file):
+            skipped += 1
+            verified += 1
+            continue
+
+        plan.append((src, dest_file, src_size))
+        needed_bytes += src_size
+
+    try:
+        avail_bytes = shutil.disk_usage(usb_root).free
+    except OSError:
+        avail_bytes = 0
+
+    safety_margin = 16 * 1024 * 1024  # keep 16 MB headroom on USB
+    if plan and avail_bytes > 0 and needed_bytes > max(0, avail_bytes - safety_margin):
+        raise ValueError(
+            f"Not enough free space on USB ({_format_bytes(needed_bytes)} needed, {_format_bytes(avail_bytes)} free)."
+        )
+
+    dest_root.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    copied_bytes = 0
+
+    for src, dest_file, src_size in plan:
+        dest_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            _copy_and_verify(src, dest_file)
+            copied += 1
+            verified += 1
+            copied_bytes += src_size
+        except Exception:
+            failed += 1
+
+    free_bytes = 0
+    try:
+        free_bytes = shutil.disk_usage(usb_root).free
+    except OSError:
+        pass
+
+    return {
+        "dest_dir": str(dest_root),
+        "copied_count": copied,
+        "skipped_count": skipped,
+        "verified_count": verified,
+        "failed_count": failed,
+        "copied_bytes": copied_bytes,
+        "usb_free_bytes": free_bytes,
+    }
+
+
+def reencode_audio_file(
+    path: Path,
+    bitrate: str = "320",
+    normalize: bool = True,
+    dvd_safe_name: bool = False,
+) -> Path:
+    """Re-encode an existing audio file to 44.1 kHz MP3 (ID3v2.3) with optional -14 LUFS loudness normalization."""
+    ffmpeg = get_ffmpeg_path()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg not found.")
+    if not path.exists() or not is_valid_audio_file(path):
+        raise ValueError(f"Invalid or corrupted audio file: {path.name}")
+
+    quality = bitrate if bitrate in ALLOWED_BITRATES else "320"
+    out_ext = ".mp3"
+    tmp_path = path.with_name(f".sonivex_reenc_{path.stem}{out_ext}")
+
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        str(path),
+        "-map",
+        "0:a:0",
+        "-map_metadata",
+        "0",
+        "-ar",
+        "44100",
+        "-b:a",
+        f"{quality}k",
+        "-id3v2_version",
+        "3",
+    ]
+    if normalize:
+        cmd.extend(["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"])
+    cmd.append(str(tmp_path))
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        creationflags=creationflags,
+    )
+    if proc.returncode != 0 or not is_valid_audio_file(tmp_path):
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        err = (proc.stderr or "FFmpeg re-encode failed").strip().splitlines()
+        raise RuntimeError(err[-1] if err else "FFmpeg re-encode failed")
+
+    desired_stem = make_dvd_safe_name(clean_video_title(path.stem), max_len=64) if dvd_safe_name else path.stem
+    target = path.with_name(f"{desired_stem}{out_ext}")
+    if target.resolve() != path.resolve() and target.exists():
+        target = _unique_path(path.parent, desired_stem, out_ext)
+
+    try:
+        tmp_path.replace(target)
+    except PermissionError as exc:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise RuntimeError(f"File is in use by another player: {path.name}") from exc
+    if target.resolve() != path.resolve() and path.exists():
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return target
 
 
 if __name__ == "__main__":

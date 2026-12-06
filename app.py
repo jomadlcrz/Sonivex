@@ -43,11 +43,17 @@ from yt_to_mp3 import (
     get_ffmpeg_path,
     get_ytdlp_version,
     has_ffprobe,
+    is_file_normalized,
     is_valid_audio_file,
     is_valid_youtube_url,
+    list_removable_drives,
+    load_normalized_set,
     parse_timestamp,
     preview_youtube_url,
+    record_normalized_file,
+    reencode_audio_file,
     search_youtube,
+    sync_library_to_usb,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -184,6 +190,18 @@ class AiRunRequest(BaseModel):
 
 class RenameRequest(BaseModel):
     new_name: str
+
+
+class UsbSyncRequest(BaseModel):
+    drive_path: str
+    subfolder: str = "Sonivex Music"
+    dvd_safe: bool = True
+
+
+class ReencodeRequest(BaseModel):
+    bitrate: str = "320"
+    normalize: bool = True
+    dvd_safe_names: bool = False
 
 
 @dataclass
@@ -1237,6 +1255,129 @@ def delete_all_corrupted() -> dict[str, Any]:
             except OSError:
                 pass
     return {"deleted_count": deleted_count, "freed_bytes": freed_bytes}
+
+
+_reencode_lock = threading.Lock()
+_reencode_cancel = threading.Event()
+_reencode_state: dict[str, Any] = {
+    "running": False,
+    "cancelled": False,
+    "total": 0,
+    "done": 0,
+    "skipped": 0,
+    "failed": 0,
+    "current": "",
+}
+
+
+@app.get("/api/usb/drives")
+def get_usb_drives() -> dict[str, Any]:
+    return {"drives": list_removable_drives()}
+
+
+@app.post("/api/usb/sync")
+def usb_sync(payload: UsbSyncRequest) -> dict[str, Any]:
+    try:
+        return sync_library_to_usb(
+            source_dir=_get_output_dir(),
+            drive_path=payload.drive_path,
+            subfolder=payload.subfolder,
+            dvd_safe=payload.dvd_safe,
+            exclude_dir=_get_backup_dir(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"USB sync failed: {exc}") from exc
+
+
+@app.get("/api/files/reencode/status")
+def get_reencode_status() -> dict[str, Any]:
+    with _reencode_lock:
+        return dict(_reencode_state)
+
+
+@app.post("/api/files/reencode/cancel")
+def cancel_batch_reencode() -> dict[str, Any]:
+    _reencode_cancel.set()
+    return get_reencode_status()
+
+
+@app.post("/api/files/reencode")
+def start_batch_reencode(payload: ReencodeRequest) -> dict[str, Any]:
+    with _reencode_lock:
+        if _reencode_state["running"]:
+            raise HTTPException(status_code=409, detail="Batch re-encode is already running.")
+
+    out_dir = _get_output_dir().resolve()
+    backup_dir = _get_backup_dir().resolve()
+    all_valid = [
+        p
+        for p in _iter_audio_files(out_dir)
+        if not p.resolve().is_relative_to(backup_dir) and is_valid_audio_file(p)
+    ]
+    if not all_valid:
+        raise HTTPException(status_code=400, detail="No valid audio files found to re-encode.")
+
+    norm_set = load_normalized_set(out_dir)
+    targets = [p for p in all_valid if not is_file_normalized(p, out_dir, norm_set)]
+    skipped_count = len(all_valid) - len(targets)
+
+    if not targets:
+        with _reencode_lock:
+            _reencode_state.update(
+                {
+                    "running": False,
+                    "cancelled": False,
+                    "total": 0,
+                    "done": 0,
+                    "skipped": skipped_count,
+                    "failed": 0,
+                    "current": "",
+                }
+            )
+        return {**get_reencode_status(), "already_normalized": True}
+
+    bitrate = payload.bitrate if payload.bitrate in ALLOWED_BITRATES else "320"
+    normalize = bool(payload.normalize)
+    dvd_safe = bool(payload.dvd_safe_names)
+
+    _reencode_cancel.clear()
+    with _reencode_lock:
+        _reencode_state.update(
+            {
+                "running": True,
+                "cancelled": False,
+                "total": len(targets),
+                "done": 0,
+                "skipped": skipped_count,
+                "failed": 0,
+                "current": targets[0].name,
+            }
+        )
+
+    def _worker() -> None:
+        for p in targets:
+            if _reencode_cancel.is_set():
+                with _reencode_lock:
+                    _reencode_state["cancelled"] = True
+                break
+            with _reencode_lock:
+                _reencode_state["current"] = p.name
+            try:
+                out_p = reencode_audio_file(p, bitrate=bitrate, normalize=normalize, dvd_safe_name=dvd_safe)
+                record_normalized_file(out_p, out_dir)
+                with _reencode_lock:
+                    _reencode_state["done"] += 1
+            except Exception:
+                with _reencode_lock:
+                    _reencode_state["failed"] += 1
+        with _reencode_lock:
+            _reencode_state["running"] = False
+            _reencode_state["current"] = ""
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return get_reencode_status()
 
 
 _cover_fetch_lock = threading.Lock()

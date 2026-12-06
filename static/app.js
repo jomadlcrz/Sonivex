@@ -46,6 +46,12 @@
     shutdownServerBtn: document.getElementById("shutdown-server-btn"),
     resetFolderBtn: document.getElementById("reset-folder-btn"),
     saveSettingsBtn: document.getElementById("save-settings-btn"),
+    usbDriveSelect: document.getElementById("usb-drive-select"),
+    refreshUsbBtn: document.getElementById("refresh-usb-btn"),
+    syncUsbBtn: document.getElementById("sync-usb-btn"),
+    usbSyncStatus: document.getElementById("usb-sync-status"),
+    reencodeLibraryBtn: document.getElementById("reencode-library-btn"),
+    reencodeStatusText: document.getElementById("reencode-status-text"),
 
     aiForm: document.getElementById("ai-form"),
     aiPrompt: document.getElementById("ai-prompt"),
@@ -184,6 +190,7 @@
   let defaultOutputDir = "";
   let savedSettingsSnapshot = "";
   let pendingTabAfterUnsaved = null;
+  let reencodePollTimer = null;
 
   if (localStorage.getItem("sonivex_thumbnail") === "0") el.optThumbnail.checked = false;
   if (localStorage.getItem("sonivex_metadata") === "0") el.optMetadata.checked = false;
@@ -831,6 +838,8 @@
       }
     } else {
       loadSettings();
+      loadUsbDrives();
+      pollReencodeStatus();
     }
   }
 
@@ -2769,6 +2778,151 @@
       e.returnValue = "";
     }
   });
+
+  async function loadUsbDrives() {
+    if (!el.usbDriveSelect) return;
+    try {
+      const r = await fetch("/api/usb/drives");
+      if (!r.ok) return;
+      const d = await r.json();
+      const drives = d.drives || [];
+      el.usbDriveSelect.innerHTML = "";
+      if (drives.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "No removable USB drives detected";
+        el.usbDriveSelect.append(opt);
+        el.syncUsbBtn.disabled = true;
+      } else {
+        drives.forEach((dr) => {
+          const opt = document.createElement("option");
+          opt.value = dr.path;
+          opt.textContent = `${dr.label} (${dr.letter}) · ${formatBytes(dr.free_bytes)} free`;
+          el.usbDriveSelect.append(opt);
+        });
+        el.syncUsbBtn.disabled = false;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  if (el.refreshUsbBtn) el.refreshUsbBtn.addEventListener("click", loadUsbDrives);
+  if (el.syncUsbBtn) {
+    el.syncUsbBtn.addEventListener("click", async () => {
+      const drivePath = el.usbDriveSelect.value;
+      if (!drivePath) {
+        showToast("Plug in a USB drive and click Scan", "info");
+        return;
+      }
+      el.syncUsbBtn.disabled = true;
+      el.syncUsbBtn.textContent = "Syncing...";
+      el.usbSyncStatus.textContent = "Copying & verifying tracks on USB...";
+      try {
+        const r = await fetch("/api/usb/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            drive_path: drivePath,
+            subfolder: "Sonivex Music",
+            dvd_safe: Boolean(el.settingsDvdSafe && el.settingsDvdSafe.checked),
+          }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "USB sync failed.");
+        el.usbSyncStatus.textContent = `Synced ${d.copied_count} new (${d.skipped_count} up to date, ${d.verified_count} verified) · ${formatBytes(d.usb_free_bytes)} free`;
+        showToast(`USB Sync complete (${d.copied_count} new, ${d.verified_count} verified)`, "success", 4500);
+        loadUsbDrives();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "USB sync failed.";
+        el.usbSyncStatus.textContent = msg;
+        showToast(msg, "error", 4500);
+      } finally {
+        el.syncUsbBtn.disabled = false;
+        el.syncUsbBtn.textContent = "Sync USB";
+      }
+    });
+  }
+
+  let isReencodingNow = false;
+
+  async function pollReencodeStatus() {
+    if (!el.reencodeStatusText) return;
+    try {
+      const r = await fetch("/api/files/reencode/status");
+      if (!r.ok) return;
+      const d = await r.json();
+      isReencodingNow = Boolean(d.running);
+      if (d.running) {
+        el.reencodeLibraryBtn.disabled = false;
+        el.reencodeLibraryBtn.classList.remove("btn-secondary");
+        el.reencodeLibraryBtn.classList.add("btn-danger-ghost");
+        el.reencodeLibraryBtn.textContent = `Cancel (${d.done}/${d.total})`;
+        el.reencodeStatusText.textContent = `Re-encoding (${d.done}/${d.total}): ${d.current || ""}`;
+        clearTimeout(reencodePollTimer);
+        reencodePollTimer = setTimeout(pollReencodeStatus, 1500);
+      } else {
+        el.reencodeLibraryBtn.disabled = false;
+        el.reencodeLibraryBtn.classList.remove("btn-danger-ghost");
+        el.reencodeLibraryBtn.classList.add("btn-secondary");
+        el.reencodeLibraryBtn.textContent = "Re-Encode All";
+        if (d.total > 0 || d.skipped > 0) {
+          const skipNote = d.skipped ? `, ${d.skipped} already normalized` : "";
+          const failNote = d.failed ? `, ${d.failed} skipped/locked` : "";
+          const stateLabel = d.cancelled ? "Cancelled" : "Done";
+          el.reencodeStatusText.textContent = `${stateLabel}: ${d.done}/${d.total} normalized${skipNote}${failNote}`;
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  if (el.reencodeLibraryBtn) {
+    el.reencodeLibraryBtn.addEventListener("click", async () => {
+      if (isReencodingNow) {
+        el.reencodeLibraryBtn.disabled = true;
+        el.reencodeLibraryBtn.textContent = "Cancelling...";
+        await fetch("/api/files/reencode/cancel", { method: "POST" }).catch(() => {});
+        showToast("Stopping after current track...", "info", 2500);
+        pollReencodeStatus();
+        return;
+      }
+      const confirmed = window.confirm(
+        "Re-encode un-normalized tracks in your save folder to 44.1 kHz MP3 (ID3v2.3) with -14 LUFS loudness normalization?\n\nAlready-normalized tracks are skipped automatically."
+      );
+      if (!confirmed) return;
+      // Release any active playback handle so Windows never locks a file being replaced
+      if (currentlyPlayingFile) {
+        stopAndClosePlayer();
+      }
+      el.reencodeLibraryBtn.disabled = true;
+      try {
+        const r = await fetch("/api/files/reencode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            bitrate: selectedBitrate,
+            normalize: true,
+            dvd_safe_names: Boolean(el.settingsDvdSafe && el.settingsDvdSafe.checked),
+          }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Could not start re-encode.");
+        if (d.already_normalized) {
+          el.reencodeLibraryBtn.disabled = false;
+          el.reencodeStatusText.textContent = `All ${d.skipped} tracks are already normalized.`;
+          showToast(`All ${d.skipped} tracks are already normalized!`, "success", 3500);
+          return;
+        }
+        showToast(`Started normalizing ${d.total} tracks (${d.skipped || 0} skipped)`, "info", 3500);
+        pollReencodeStatus();
+      } catch (err) {
+        el.reencodeLibraryBtn.disabled = false;
+        showToast(err instanceof Error ? err.message : "Re-encode failed", "error");
+      }
+    });
+  }
 
   if (el.shortcutsModalClose) {
     el.shortcutsModalClose.addEventListener("click", () => toggleShortcutsModal(false));

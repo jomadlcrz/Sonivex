@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/styles.css?v=19" />
+    <link rel="stylesheet" href="/static/styles.css?v=21" />
     <script>
       if (localStorage.getItem("sonivex_theme") === "dark") {
         document.documentElement.setAttribute("data-theme", "dark");
@@ -447,6 +447,24 @@
                     Reset Output Folder
                   </button>
                 </div>
+
+                <div class="settings-divider"></div>
+
+                <div class="settings-field">
+                  <label for="usb-drive-select">One-Click USB Sync &amp; Safe Check</label>
+                  <div class="folder-input-row">
+                    <select id="usb-drive-select" class="settings-select">
+                      <option value="">Scanning removable USB drives...</option>
+                    </select>
+                    <button type="button" id="refresh-usb-btn" class="btn btn-secondary btn-sm">
+                      Scan
+                    </button>
+                    <button type="button" id="sync-usb-btn" class="btn btn-primary btn-sm">
+                      Sync USB
+                    </button>
+                  </div>
+                  <div id="usb-sync-status" class="archive-hint">Plug in a USB drive to sync new tracks with DVD-safe names &amp; verification.</div>
+                </div>
               </div>
 
               <!-- Card 2: Audio & Filenames -->
@@ -485,6 +503,18 @@
                     <option value="firefox">Firefox</option>
                     <option value="brave">Brave</option>
                   </select>
+                </div>
+
+                <div class="settings-divider"></div>
+
+                <div class="tool-row">
+                  <div>
+                    <div class="tool-label">Fix &amp; Normalize Library</div>
+                    <div id="reencode-status-text" class="archive-hint">Re-encode saved tracks to 44.1 kHz, ID3v2.3 &amp; -14 LUFS</div>
+                  </div>
+                  <button type="button" id="reencode-library-btn" class="btn btn-secondary btn-sm">
+                    Re-Encode All
+                  </button>
                 </div>
               </div>
 
@@ -820,6 +850,6 @@
     <!-- Live Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
-    <script src="/static/app.js?v=19"></script>
+    <script src="/static/app.js?v=21"></script>
   </body>
 </html>
