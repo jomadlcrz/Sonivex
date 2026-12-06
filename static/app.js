@@ -150,6 +150,10 @@
     bookmarkletLink: document.getElementById("bookmarklet-link"),
     shortcutsModal: document.getElementById("shortcuts-modal"),
     shortcutsModalClose: document.getElementById("shortcuts-modal-close"),
+    unsavedModal: document.getElementById("unsaved-modal"),
+    unsavedModalClose: document.getElementById("unsaved-modal-close"),
+    unsavedDiscardBtn: document.getElementById("unsaved-discard-btn"),
+    unsavedSaveBtn: document.getElementById("unsaved-save-btn"),
     toastContainer: document.getElementById("toast-container"),
   };
 
@@ -178,6 +182,8 @@
   let shuffleEnabled = localStorage.getItem("sonivex_shuffle") === "1";
   let repeatMode = localStorage.getItem("sonivex_repeat") || "off"; // "off" | "all" | "one"
   let defaultOutputDir = "";
+  let savedSettingsSnapshot = "";
+  let pendingTabAfterUnsaved = null;
 
   if (localStorage.getItem("sonivex_thumbnail") === "0") el.optThumbnail.checked = false;
   if (localStorage.getItem("sonivex_metadata") === "0") el.optMetadata.checked = false;
@@ -553,6 +559,40 @@
     el.themeIconSun.classList.toggle("hidden", !isDark);
   }
 
+  function getSettingsFormSnapshot() {
+    return JSON.stringify({
+      output_dir: el.settingsFolder.value.trim(),
+      backup_dir: el.settingsBackupFolder.value.trim(),
+      clean_titles: el.settingsCleanTitles.checked,
+      dvd_safe_names: el.settingsDvdSafe.checked,
+      sponsorblock_music: el.settingsSponsorblock.checked,
+      normalize_audio: el.settingsNormalize.checked,
+      skip_duplicates: el.settingsSkipDuplicates.checked,
+      cookies_browser: el.settingsCookies.value,
+      ai_provider: el.settingsAiProvider.value,
+      ai_model: el.settingsAiModel.value.trim(),
+      ai_ollama_url: el.settingsOllamaUrl.value.trim(),
+      ai_api_key: el.settingsAiKey.value.trim(),
+    });
+  }
+
+  function isSettingsDirty() {
+    if (!savedSettingsSnapshot) return false;
+    return getSettingsFormSnapshot() !== savedSettingsSnapshot;
+  }
+
+  function syncSaveSettingsBtnLabel() {
+    if (!el.saveSettingsBtn) return;
+    el.saveSettingsBtn.textContent = isSettingsDirty() ? "Save Settings •" : "Save Settings";
+  }
+
+  function setUnsavedModalOpen(open) {
+    if (!el.unsavedModal) return;
+    el.unsavedModal.classList.toggle("hidden", !open);
+    document.body.classList.toggle("modal-open", open);
+    if (!open) pendingTabAfterUnsaved = null;
+  }
+
   function syncAiProviderFields() {
     const isOllama = el.settingsAiProvider.value === "ollama";
     el.settingsAiKeyWrap.classList.toggle("hidden", isOllama);
@@ -592,6 +632,8 @@
       el.settingsAiKey.value = "";
       el.settingsAiKeyStatus.textContent = data.ai_has_key ? "(saved)" : "(not set)";
       syncAiProviderFields();
+      savedSettingsSnapshot = getSettingsFormSnapshot();
+      syncSaveSettingsBtnLabel();
     } catch {
       // Ignore
     }
@@ -629,11 +671,15 @@
       el.settingsAiKeyStatus.textContent = data.ai_has_key ? "(saved)" : "(not set)";
       const count = data.archive_count || 0;
       el.settingsArchiveCount.textContent = `${count} ${count === 1 ? "track" : "tracks"} in archive`;
+      savedSettingsSnapshot = getSettingsFormSnapshot();
+      syncSaveSettingsBtnLabel();
       showToast("Settings saved", "success");
       loadLibrary();
       checkHealth();
+      return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not save settings.", "error", 4000);
+      return false;
     } finally {
       el.saveSettingsBtn.disabled = false;
     }
@@ -757,8 +803,14 @@
     }
   }
 
-  function switchTab(tabName) {
+  function switchTab(tabName, forceLeave = false) {
     const target = ["convert", "ai", "settings"].includes(tabName) ? tabName : "convert";
+    const currentlyInSettings = !el.viewSettings.classList.contains("hidden");
+    if (!forceLeave && currentlyInSettings && target !== "settings" && isSettingsDirty()) {
+      pendingTabAfterUnsaved = target;
+      setUnsavedModalOpen(true);
+      return;
+    }
     el.tabButtons.forEach((btn) => {
       const isActive = btn.dataset.tab === target;
       btn.classList.toggle("active", isActive);
@@ -2052,6 +2104,7 @@
       }
       if (data.output_dir) {
         el.settingsFolder.value = data.output_dir;
+        syncSaveSettingsBtnLabel();
         showToast("Folder selected — click Save Settings to apply", "info", 3000);
       }
     } catch (err) {
@@ -2064,6 +2117,7 @@
 
   el.resetFolderBtn.addEventListener("click", () => {
     el.settingsFolder.value = defaultOutputDir;
+    syncSaveSettingsBtnLabel();
   });
 
   el.saveSettingsBtn.addEventListener("click", saveSettings);
@@ -2121,6 +2175,7 @@
       if (!res.ok) throw new Error(data.detail || "Could not open folder picker");
       if (data.output_dir) {
         el.settingsBackupFolder.value = data.output_dir;
+        syncSaveSettingsBtnLabel();
         showToast("Backup folder selected — click Save Settings to apply", "info", 3000);
       }
     } catch (err) {
@@ -2661,6 +2716,60 @@
     }
   }
 
+  [
+    el.settingsFolder,
+    el.settingsBackupFolder,
+    el.settingsCleanTitles,
+    el.settingsDvdSafe,
+    el.settingsSponsorblock,
+    el.settingsNormalize,
+    el.settingsSkipDuplicates,
+    el.settingsCookies,
+    el.settingsAiProvider,
+    el.settingsAiModel,
+    el.settingsAiKey,
+    el.settingsOllamaUrl,
+  ].forEach((field) => {
+    if (!field) return;
+    field.addEventListener("input", syncSaveSettingsBtnLabel);
+    field.addEventListener("change", syncSaveSettingsBtnLabel);
+  });
+
+  if (el.unsavedModalClose) {
+    el.unsavedModalClose.addEventListener("click", () => setUnsavedModalOpen(false));
+  }
+  if (el.unsavedModal) {
+    el.unsavedModal.addEventListener("click", (e) => {
+      if (e.target === el.unsavedModal) setUnsavedModalOpen(false);
+    });
+  }
+  if (el.unsavedDiscardBtn) {
+    el.unsavedDiscardBtn.addEventListener("click", async () => {
+      const dest = pendingTabAfterUnsaved || "convert";
+      setUnsavedModalOpen(false);
+      await loadSettings();
+      switchTab(dest, true);
+    });
+  }
+  if (el.unsavedSaveBtn) {
+    el.unsavedSaveBtn.addEventListener("click", async () => {
+      const dest = pendingTabAfterUnsaved || "convert";
+      el.unsavedSaveBtn.disabled = true;
+      const ok = await saveSettings();
+      el.unsavedSaveBtn.disabled = false;
+      if (ok) {
+        setUnsavedModalOpen(false);
+        switchTab(dest, true);
+      }
+    });
+  }
+  window.addEventListener("beforeunload", (e) => {
+    if (!el.viewSettings.classList.contains("hidden") && isSettingsDirty()) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
+
   if (el.shortcutsModalClose) {
     el.shortcutsModalClose.addEventListener("click", () => toggleShortcutsModal(false));
   }
@@ -2688,7 +2797,9 @@
         target.isContentEditable);
 
     if (event.key === "Escape") {
-      if (el.mobilePlayerSheet && !el.mobilePlayerSheet.classList.contains("hidden")) {
+      if (el.unsavedModal && !el.unsavedModal.classList.contains("hidden")) {
+        setUnsavedModalOpen(false);
+      } else if (el.mobilePlayerSheet && !el.mobilePlayerSheet.classList.contains("hidden")) {
         setMobileSheetOpen(false);
       } else if (el.shortcutsModal && !el.shortcutsModal.classList.contains("hidden")) {
         toggleShortcutsModal(false);

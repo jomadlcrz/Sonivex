@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/styles.css?v=18" />
+    <link rel="stylesheet" href="/static/styles.css?v=19" />
     <script>
       if (localStorage.getItem("sonivex_theme") === "dark") {
         document.documentElement.setAttribute("data-theme", "dark");
@@ -794,9 +794,32 @@
       </div>
     </div>
 
+    <!-- Unsaved Settings Confirmation Modal -->
+    <div id="unsaved-modal" class="shortcuts-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="unsaved-modal-title">
+      <div class="shortcuts-modal-card unsaved-modal-card">
+        <div class="shortcuts-modal-header">
+          <div>
+            <h2 id="unsaved-modal-title" class="shortcuts-modal-title">Unsaved Changes</h2>
+            <p class="shortcuts-modal-sub">You have unsaved changes in Settings.</p>
+          </div>
+          <button type="button" id="unsaved-modal-close" class="icon-btn" aria-label="Stay on Settings">
+            &times;
+          </button>
+        </div>
+        <div class="unsaved-modal-actions">
+          <button type="button" id="unsaved-discard-btn" class="btn btn-secondary btn-sm">
+            Discard
+          </button>
+          <button type="button" id="unsaved-save-btn" class="btn btn-primary btn-sm">
+            Save Changes
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Live Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
-    <script src="/static/app.js?v=18"></script>
+    <script src="/static/app.js?v=19"></script>
   </body>
 </html>

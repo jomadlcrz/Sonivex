@@ -3214,6 +3214,29 @@ body.modal-open {
   }
 }
 
+/* Unsaved Settings Confirmation Modal */
+.unsaved-modal-card {
+  max-width: 400px;
+}
+
+.unsaved-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 22px 20px;
+}
+
+@media (max-width: 640px) {
+  .unsaved-modal-actions {
+    flex-direction: row;
+  }
+
+  .unsaved-modal-actions .btn {
+    flex: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .progress-fill,
   .mini-spinner,

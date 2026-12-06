@@ -683,6 +683,8 @@ def backup_library_to_c() -> dict[str, Any]:
     copied_bytes = 0
 
     for src in _iter_audio_files(out_dir):
+        if src.resolve().is_relative_to(backup_dir):
+            continue
         if not is_valid_audio_file(src):
             continue
         rel = src.relative_to(out_dir)
