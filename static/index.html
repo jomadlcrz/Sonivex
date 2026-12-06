@@ -850,6 +850,29 @@
       </div>
     </div>
 
+    <!-- Reusable Action Confirmation Modal -->
+    <div id="confirm-modal" class="shortcuts-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+      <div class="shortcuts-modal-card unsaved-modal-card">
+        <div class="shortcuts-modal-header">
+          <div>
+            <h2 id="confirm-modal-title" class="shortcuts-modal-title">Confirm Action</h2>
+            <p id="confirm-modal-desc" class="shortcuts-modal-sub"></p>
+          </div>
+          <button type="button" id="confirm-modal-close" class="icon-btn" aria-label="Cancel">
+            &times;
+          </button>
+        </div>
+        <div class="unsaved-modal-actions">
+          <button type="button" id="confirm-cancel-btn" class="btn btn-secondary btn-sm">
+            Cancel
+          </button>
+          <button type="button" id="confirm-ok-btn" class="btn btn-primary btn-sm">
+            Confirm
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Live Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 

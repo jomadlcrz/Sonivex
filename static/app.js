@@ -161,6 +161,12 @@
     unsavedModalClose: document.getElementById("unsaved-modal-close"),
     unsavedDiscardBtn: document.getElementById("unsaved-discard-btn"),
     unsavedSaveBtn: document.getElementById("unsaved-save-btn"),
+    confirmModal: document.getElementById("confirm-modal"),
+    confirmModalTitle: document.getElementById("confirm-modal-title"),
+    confirmModalDesc: document.getElementById("confirm-modal-desc"),
+    confirmModalClose: document.getElementById("confirm-modal-close"),
+    confirmCancelBtn: document.getElementById("confirm-cancel-btn"),
+    confirmOkBtn: document.getElementById("confirm-ok-btn"),
     toastContainer: document.getElementById("toast-container"),
   };
 
@@ -649,7 +655,70 @@
     }
   }
 
+  let pendingConfirmResolve = null;
+
+  function closeConfirmModal(result = false) {
+    if (!el.confirmModal) return;
+    el.confirmModal.classList.add("hidden");
+    const hasOtherModal =
+      (el.shortcutsModal && !el.shortcutsModal.classList.contains("hidden")) ||
+      (el.unsavedModal && !el.unsavedModal.classList.contains("hidden"));
+    if (!hasOtherModal) document.body.classList.remove("modal-open");
+    const resolver = pendingConfirmResolve;
+    pendingConfirmResolve = null;
+    if (resolver) resolver(Boolean(result));
+  }
+
+  function showConfirmModal({
+    title = "Confirm Action",
+    message = "",
+    confirmText = "Confirm",
+    cancelText = "Cancel",
+    danger = false,
+  } = {}) {
+    if (!el.confirmModal) return Promise.resolve(window.confirm(message || title));
+    if (pendingConfirmResolve) closeConfirmModal(false);
+    el.confirmModalTitle.textContent = title;
+    el.confirmModalDesc.textContent = message;
+    el.confirmCancelBtn.textContent = cancelText;
+    el.confirmOkBtn.textContent = confirmText;
+    el.confirmOkBtn.classList.toggle("btn-danger-ghost", Boolean(danger));
+    el.confirmOkBtn.classList.toggle("btn-primary", !danger);
+    el.confirmModal.classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    el.confirmOkBtn.focus();
+    return new Promise((resolve) => {
+      pendingConfirmResolve = resolve;
+    });
+  }
+
+  if (el.confirmModalClose) {
+    el.confirmModalClose.addEventListener("click", () => closeConfirmModal(false));
+  }
+  if (el.confirmCancelBtn) {
+    el.confirmCancelBtn.addEventListener("click", () => closeConfirmModal(false));
+  }
+  if (el.confirmOkBtn) {
+    el.confirmOkBtn.addEventListener("click", () => closeConfirmModal(true));
+  }
+  if (el.confirmModal) {
+    el.confirmModal.addEventListener("click", (e) => {
+      if (e.target === el.confirmModal) closeConfirmModal(false);
+    });
+  }
+
   async function saveSettings() {
+    const nextFolder = el.settingsFolder.value.trim();
+    const prevFolder = savedSettingsSnapshot ? savedSettingsSnapshot.output_dir : "";
+    if (savedSettingsSnapshot && nextFolder !== prevFolder) {
+      const targetLabel = nextFolder || "default downloads folder";
+      const ok = await showConfirmModal({
+        title: "Switch Output Folder?",
+        message: `Your Saved Audio library and new downloads will point to ${targetLabel}.`,
+        confirmText: "Switch Folder",
+      });
+      if (!ok) return false;
+    }
     el.saveSettingsBtn.disabled = true;
     try {
       const payload = {
@@ -2243,6 +2312,13 @@
   });
 
   el.clearArchiveBtn.addEventListener("click", async () => {
+    const ok = await showConfirmModal({
+      title: "Clear Download History?",
+      message: "This clears your duplicate-skip archive so previously downloaded songs can be downloaded again.",
+      confirmText: "Clear History",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await fetch("/api/clear-archive", { method: "POST" });
       const data = await res.json().catch(() => ({}));
@@ -2323,6 +2399,13 @@
   });
 
   el.shutdownServerBtn.addEventListener("click", async () => {
+    const ok = await showConfirmModal({
+      title: "Stop Local Server?",
+      message: "Sonivex will stop running until you launch start_silent.vbs or start.bat again.",
+      confirmText: "Stop Server",
+      danger: true,
+    });
+    if (!ok) return;
     el.shutdownServerBtn.disabled = true;
     try {
       await fetch("/api/shutdown", { method: "POST" });
@@ -2924,6 +3007,13 @@
     el.ejectUsbBtn.addEventListener("click", async () => {
       const drivePath = el.usbDriveSelect.value;
       if (!drivePath) return;
+      const driveLabelText = el.usbDriveSelect.options[el.usbDriveSelect.selectedIndex]?.textContent || drivePath;
+      const ok = await showConfirmModal({
+        title: "Safely Eject USB?",
+        message: `Unmount ${driveLabelText} so you can unplug it safely.`,
+        confirmText: "Eject USB",
+      });
+      if (!ok) return;
       el.ejectUsbBtn.disabled = true;
       el.ejectUsbBtn.textContent = "Ejecting...";
       try {
@@ -3026,9 +3116,12 @@
         pollReencodeStatus();
         return;
       }
-      const confirmed = window.confirm(
-        "Re-encode un-normalized tracks in your save folder to 44.1 kHz MP3 (ID3v2.3) with -14 LUFS loudness normalization?\n\nAlready-normalized tracks are skipped automatically."
-      );
+      const confirmed = await showConfirmModal({
+        title: "Fix & Normalize Library?",
+        message:
+          "Re-encode un-normalized tracks in your save folder to 44.1 kHz MP3 (ID3v2.3) with -14 LUFS loudness normalization. Already-normalized tracks are skipped automatically.",
+        confirmText: "Start Re-Encode",
+      });
       if (!confirmed) return;
       // Release any active playback handle so Windows never locks a file being replaced
       if (currentlyPlayingFile) {
@@ -3089,7 +3182,9 @@
         target.isContentEditable);
 
     if (event.key === "Escape") {
-      if (el.unsavedModal && !el.unsavedModal.classList.contains("hidden")) {
+      if (el.confirmModal && !el.confirmModal.classList.contains("hidden")) {
+        closeConfirmModal(false);
+      } else if (el.unsavedModal && !el.unsavedModal.classList.contains("hidden")) {
         setUnsavedModalOpen(false);
       } else if (el.mobilePlayerSheet && !el.mobilePlayerSheet.classList.contains("hidden")) {
         setMobileSheetOpen(false);
