@@ -220,7 +220,7 @@ def _normalize_title_tokens(title: str) -> tuple[str, set[str], set[str]]:
 
 
 def find_duplicate_file(title: str, directory: Path) -> Path | None:
-    """Return an existing audio file in `directory` that matches `title` (exact or fuzzy)."""
+    """Return an existing audio file in `directory` that matches `title` (word-accurate fuzzy match)."""
     if not title or not directory.exists():
         return None
     in_sorted, in_words, in_variants = _normalize_title_tokens(title)
@@ -240,16 +240,16 @@ def find_duplicate_file(title: str, directory: Path) -> Path | None:
         if in_variants != ex_variants:
             continue
 
-        if in_sorted == ex_sorted:
+        # Exact normalized word-set match (handles punctuation, word order, Official Video/Lyrics tags)
+        if in_sorted == ex_sorted or in_words == ex_words:
             return path
 
-        ratio = difflib.SequenceMatcher(None, in_sorted, ex_sorted).ratio()
+        # For multi-word titles (4+ words), allow high word-level overlap (e.g. "ft." / extra artist credit),
+        # but never match purely on character similarity (avoids "Paraluman" vs "Paralumbay" false positives).
         union = in_words | ex_words
         jaccard = (len(in_words & ex_words) / len(union)) if union else 0.0
-        score = max(ratio, jaccard if len(in_words) >= 3 and len(ex_words) >= 3 else 0.0)
-
-        if score >= 0.84 and score > best_score:
-            best_score = score
+        if len(in_words) >= 4 and len(ex_words) >= 4 and jaccard >= 0.85 and jaccard > best_score:
+            best_score = jaccard
             best_match = path
 
     return best_match
