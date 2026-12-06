@@ -82,6 +82,26 @@ app = FastAPI(title="Sonivex Local — YouTube to Audio", version="1.2.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+@app.on_event("startup")
+async def _silence_windows_proactor_reset() -> None:
+    """Suppress harmless WinError 10054 socket reset tracebacks when browsers abort 206 audio streams."""
+    if sys.platform != "win32":
+        return
+    loop = asyncio.get_running_loop()
+    prev_handler = loop.get_exception_handler()
+
+    def _handler(lp: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+        exc = context.get("exception")
+        if isinstance(exc, ConnectionResetError) and getattr(exc, "winerror", None) == 10054:
+            return
+        if prev_handler is not None:
+            prev_handler(lp, context)
+        else:
+            lp.default_exception_handler(context)
+
+    loop.set_exception_handler(_handler)
+
+
 @app.middleware("http")
 async def _no_cache_static_middleware(request: Request, call_next):
     response = await call_next(request)

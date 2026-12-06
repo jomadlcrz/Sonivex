@@ -186,6 +186,7 @@
   let selectedBitrate = localStorage.getItem("sonivex_bitrate") || "320";
   let selectedFormat = localStorage.getItem("sonivex_format") || "mp3";
   let currentlyPlayingFile = null;
+  let playRequestToken = 0;
   let knownCompletedIds = new Set();
   let knownErrorIds = new Set();
   let queueInitialized = false;
@@ -1708,6 +1709,7 @@
       }
       setStickyPlayerVisible(true);
       el.libraryAudio.play().catch((err) => {
+        if (err && err.name === "AbortError") return;
         showToast("Could not resume audio playback", "error");
         console.error(err);
       });
@@ -1749,18 +1751,29 @@
         el.sheetCoverFallback.classList.remove("hidden");
       }
     }
+    const reqToken = ++playRequestToken;
+    el.libraryAudio.pause();
     el.libraryAudio.src = file.url;
-    el.libraryAudio.currentTime = 0;
+    el.libraryAudio.load();
     setStickyPlayerVisible(true);
     updateMediaSession(file);
     saveLastTrackState(file.filename, 0);
     if (file.isStream) {
       showToast("Loading audio preview...", "info", 2000);
     }
-    el.libraryAudio.play().catch((err) => {
-      showToast("Could not play this audio file", "error");
-      console.error(err);
-    });
+    const startPlayback = () => {
+      if (reqToken !== playRequestToken) return;
+      el.libraryAudio.play().catch((err) => {
+        if (reqToken !== playRequestToken) return;
+        if (err && err.name === "AbortError") {
+          el.libraryAudio.addEventListener("canplay", startPlayback, { once: true });
+          return;
+        }
+        showToast("Could not play this audio file", "error");
+        console.error(err);
+      });
+    };
+    startPlayback();
     updatePlayingRowHighlight();
   }
 
@@ -2099,7 +2112,11 @@
       }
       playBtn.innerHTML =
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
-      playBtn.addEventListener("click", () => playLibraryFile(file));
+      playBtn.addEventListener("click", (e) => {
+        if (selectMode) return;
+        e.stopPropagation();
+        playLibraryFile(file);
+      });
 
       const info = document.createElement("div");
       info.className = "track-info";
