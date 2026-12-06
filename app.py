@@ -1061,7 +1061,7 @@ def cancel_job(job_id: str) -> dict[str, str]:
 
 
 @app.post("/api/jobs/{job_id}/retry")
-def retry_job(job_id: str) -> dict[str, Any]:
+def retry_job(job_id: str, force: bool = Query(default=False)) -> dict[str, Any]:
     with _jobs_lock:
         old = _jobs.get(job_id)
         if not old:
@@ -1078,18 +1078,19 @@ def retry_job(job_id: str) -> dict[str, Any]:
             dvd_safe_names=old.dvd_safe_names,
             sponsorblock_music=old.sponsorblock_music,
             normalize_audio=old.normalize_audio,
-            skip_duplicates=old.skip_duplicates,
+            skip_duplicates=False if force else old.skip_duplicates,
             cookies_browser=old.cookies_browser,
             allow_playlist=old.allow_playlist,
             output_dir=str(_get_output_dir()),
             start_time=old.start_time,
             end_time=old.end_time,
             title=old.title,
+            thumbnail=old.thumbnail,
         )
         _jobs[new_id] = new_job
         _job_order.append(new_id)
-        # Remove the failed/cancelled card once retried
-        if old.status in ("error", "cancelled"):
+        # Remove the failed/cancelled/skipped card once retried
+        if old.status in ("error", "cancelled", "skipped"):
             _jobs.pop(job_id, None)
             if job_id in _job_order:
                 _job_order.remove(job_id)

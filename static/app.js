@@ -116,15 +116,19 @@
     openFolderBtn: document.getElementById("open-folder-btn"),
     libraryPlayerBar: document.getElementById("library-player-bar"),
     libraryPlayerThumb: document.getElementById("library-player-thumb"),
+    playerMetaJump: document.getElementById("player-meta-jump"),
     libraryPlayerTitle: document.getElementById("library-player-title"),
     libraryPlayerClose: document.getElementById("library-player-close"),
+    playerShuffleBtn: document.getElementById("player-shuffle-btn"),
     playerPrevBtn: document.getElementById("player-prev-btn"),
     playerPlayBtn: document.getElementById("player-play-btn"),
     playerNextBtn: document.getElementById("player-next-btn"),
+    playerRepeatBtn: document.getElementById("player-repeat-btn"),
     playerSeek: document.getElementById("player-seek"),
     playerCurrentTime: document.getElementById("player-current-time"),
     playerDuration: document.getElementById("player-duration"),
     playerMuteBtn: document.getElementById("player-mute-btn"),
+    playerVolume: document.getElementById("player-volume"),
     libraryAudio: document.getElementById("library-audio"),
 
     bookmarkletLink: document.getElementById("bookmarklet-link"),
@@ -155,6 +159,8 @@
   let lastPreviewedUrl = "";
   let currentPreviewData = null;
   let trimPreviewEndSec = null;
+  let shuffleEnabled = localStorage.getItem("sonivex_shuffle") === "1";
+  let repeatMode = localStorage.getItem("sonivex_repeat") || "off"; // "off" | "all" | "one"
   let defaultOutputDir = "";
 
   if (localStorage.getItem("sonivex_thumbnail") === "0") el.optThumbnail.checked = false;
@@ -1078,6 +1084,27 @@
           actions.append(playBtn, dlLink);
         }
 
+        if (job.status === "skipped") {
+          const forceBtn = document.createElement("button");
+          forceBtn.type = "button";
+          forceBtn.className = "btn btn-secondary btn-sm";
+          forceBtn.textContent = "Download Anyway";
+          forceBtn.addEventListener("click", () => {
+            forceBtn.disabled = true;
+            forceBtn.textContent = "Queuing...";
+            fetch(`/api/jobs/${encodeURIComponent(job.job_id)}/retry?force=1`, { method: "POST" })
+              .then((r) => {
+                if (!r.ok) throw new Error();
+                showToast("Queued (duplicate override)", "info", 2400);
+              })
+              .catch(() => {
+                forceBtn.disabled = false;
+                forceBtn.textContent = "Download Anyway";
+              });
+          });
+          actions.append(forceBtn);
+        }
+
         if (job.status === "error" || job.status === "cancelled") {
           const retryBtn = document.createElement("button");
           retryBtn.type = "button";
@@ -1263,7 +1290,7 @@
     return sortLibraryList(filtered);
   }
 
-  function playAdjacentTrack(delta) {
+  function playAdjacentTrack(delta, fromEnded = false) {
     if (!currentlyPlayingFile) return false;
     if (currentlyPlayingFile.startsWith("stream:")) {
       if (lastSearchResults.length === 0) return false;
@@ -1282,11 +1309,23 @@
     const playable = getPlayableLibraryFiles();
     if (playable.length === 0) return false;
     const idx = playable.findIndex((f) => f.filename === currentlyPlayingFile);
+    if (shuffleEnabled && playable.length > 1) {
+      let randIdx = idx;
+      for (let i = 0; i < 6 && randIdx === idx; i++) {
+        randIdx = Math.floor(Math.random() * playable.length);
+      }
+      playLibraryFile(playable[randIdx]);
+      return true;
+    }
     if (idx === -1) {
       playLibraryFile(playable[0]);
       return true;
     }
-    const nextIdx = (idx + delta + playable.length) % playable.length;
+    const rawNext = idx + delta;
+    if (fromEnded && repeatMode === "off" && rawNext >= playable.length) {
+      return false;
+    }
+    const nextIdx = (rawNext + playable.length) % playable.length;
     playLibraryFile(playable[nextIdx]);
     return true;
   }
@@ -1479,6 +1518,9 @@
       el.playerMuteBtn.innerHTML = muted
         ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>'
         : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+    }
+    if (el.playerVolume) {
+      el.playerVolume.value = audio.muted ? "0" : String(audio.volume);
     }
   }
 
@@ -1739,6 +1781,11 @@
 
       const main = document.createElement("div");
       main.className = "track-main";
+      main.addEventListener("click", (e) => {
+        if (row.classList.contains("is-renaming")) return;
+        if (e.target.closest(".play-btn") || e.target.closest(".rename-editor")) return;
+        playLibraryFile(file);
+      });
 
       const playBtn = document.createElement("button");
       playBtn.type = "button";
@@ -2272,6 +2319,78 @@
 
   el.libraryPlayerClose.addEventListener("click", stopAndClosePlayer);
 
+  function syncPlayerModeButtons() {
+    if (el.playerShuffleBtn) {
+      el.playerShuffleBtn.classList.toggle("is-active", shuffleEnabled);
+      el.playerShuffleBtn.title = shuffleEnabled ? "Shuffle: On" : "Shuffle: Off";
+    }
+    if (el.playerRepeatBtn) {
+      el.playerRepeatBtn.classList.toggle("is-active", repeatMode !== "off");
+      el.playerRepeatBtn.title =
+        repeatMode === "one" ? "Repeat: One" : repeatMode === "all" ? "Repeat: All" : "Repeat: Off";
+      el.playerRepeatBtn.innerHTML =
+        repeatMode === "one"
+          ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/><text x="10" y="15" font-size="8" fill="currentColor" stroke="none">1</text></svg>'
+          : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>';
+    }
+  }
+  syncPlayerModeButtons();
+
+  if (el.playerShuffleBtn) {
+    el.playerShuffleBtn.addEventListener("click", () => {
+      shuffleEnabled = !shuffleEnabled;
+      localStorage.setItem("sonivex_shuffle", shuffleEnabled ? "1" : "0");
+      syncPlayerModeButtons();
+      showToast(`Shuffle ${shuffleEnabled ? "On" : "Off"}`, "info", 1800);
+    });
+  }
+  if (el.playerRepeatBtn) {
+    el.playerRepeatBtn.addEventListener("click", () => {
+      repeatMode = repeatMode === "off" ? "all" : repeatMode === "all" ? "one" : "off";
+      localStorage.setItem("sonivex_repeat", repeatMode);
+      syncPlayerModeButtons();
+      showToast(`Repeat: ${repeatMode.toUpperCase()}`, "info", 1800);
+    });
+  }
+
+  function jumpToActiveTrack() {
+    if (!currentlyPlayingFile || currentlyPlayingFile.startsWith("stream:") || currentlyPlayingFile.startsWith("trim:")) {
+      return;
+    }
+    if (!el.viewSettings.classList.contains("hidden")) {
+      switchTab("convert");
+    }
+    const rows = Array.from(el.libraryList.querySelectorAll(".track-row"));
+    const match = rows.find((r) => r.dataset.filename === currentlyPlayingFile);
+    if (match) {
+      match.scrollIntoView({ behavior: "smooth", block: "center" });
+      match.classList.remove("is-jump-flash");
+      void match.offsetWidth;
+      match.classList.add("is-jump-flash");
+    }
+  }
+  if (el.playerMetaJump) el.playerMetaJump.addEventListener("click", jumpToActiveTrack);
+  if (el.libraryPlayerThumb) el.libraryPlayerThumb.addEventListener("click", jumpToActiveTrack);
+
+  // Restore saved volume (ignore null/0 so fresh sessions never start muted)
+  const rawSavedVol = localStorage.getItem("sonivex_volume");
+  if (rawSavedVol !== null) {
+    const savedVol = Number(rawSavedVol);
+    if (Number.isFinite(savedVol) && savedVol > 0 && savedVol <= 1) {
+      el.libraryAudio.volume = savedVol;
+    }
+  }
+  if (el.playerVolume) {
+    el.playerVolume.value = String(el.libraryAudio.volume);
+    el.playerVolume.addEventListener("input", () => {
+      const v = Number(el.playerVolume.value);
+      el.libraryAudio.volume = Math.max(0, Math.min(1, v));
+      if (v > 0 && el.libraryAudio.muted) el.libraryAudio.muted = false;
+      localStorage.setItem("sonivex_volume", String(el.libraryAudio.volume));
+      syncCustomPlayerUi();
+    });
+  }
+
   el.playerPrevBtn.addEventListener("click", () => playAdjacentTrack(-1));
   el.playerNextBtn.addEventListener("click", () => playAdjacentTrack(1));
   if (el.playerPlayBtn) {
@@ -2331,6 +2450,11 @@
   });
   el.libraryAudio.addEventListener("volumechange", syncCustomPlayerUi);
   el.libraryAudio.addEventListener("ended", () => {
+    if (repeatMode === "one" && currentlyPlayingFile) {
+      el.libraryAudio.currentTime = 0;
+      el.libraryAudio.play().catch(() => {});
+      return;
+    }
     if (currentlyPlayingFile && currentlyPlayingFile.startsWith("stream:")) {
       const idx = lastSearchResults.findIndex((item) => `stream:${item.url}` === currentlyPlayingFile);
       if (idx !== -1 && idx + 1 < lastSearchResults.length) {
@@ -2345,12 +2469,7 @@
         return;
       }
     } else if (currentlyPlayingFile) {
-      const playable = getPlayableLibraryFiles();
-      const idx = playable.findIndex((f) => f.filename === currentlyPlayingFile);
-      if (idx !== -1 && idx + 1 < playable.length) {
-        playLibraryFile(playable[idx + 1]);
-        return;
-      }
+      if (playAdjacentTrack(1, true)) return;
     }
     updatePlayingRowHighlight();
   });
