@@ -2865,31 +2865,55 @@
     }
   });
 
+  let lastUsbDrivePaths = null;
+
+  function renderUsbDrives(drives, announceChanges = false) {
+    if (!el.usbDriveSelect) return;
+    const list = Array.isArray(drives) ? drives : [];
+    const prevSelected = el.usbDriveSelect.value;
+    const nextPaths = list.map((d) => d.path);
+
+    if (announceChanges && lastUsbDrivePaths !== null) {
+      const added = list.filter((d) => !lastUsbDrivePaths.includes(d.path));
+      const removed = lastUsbDrivePaths.filter((p) => !nextPaths.includes(p));
+      if (added.length > 0) {
+        showToast(`USB connected: ${added[0].label} (${added[0].letter})`, "info", 3200);
+      } else if (removed.length > 0) {
+        showToast("USB drive disconnected", "info", 2600);
+      }
+    }
+    lastUsbDrivePaths = nextPaths;
+
+    el.usbDriveSelect.innerHTML = "";
+    if (list.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "No removable USB drives detected";
+      el.usbDriveSelect.append(opt);
+      el.syncUsbBtn.disabled = true;
+      if (el.ejectUsbBtn) el.ejectUsbBtn.disabled = true;
+    } else {
+      list.forEach((dr) => {
+        const opt = document.createElement("option");
+        opt.value = dr.path;
+        opt.textContent = `${dr.label} (${dr.letter}) · ${formatBytes(dr.free_bytes)} free`;
+        el.usbDriveSelect.append(opt);
+      });
+      if (prevSelected && nextPaths.includes(prevSelected)) {
+        el.usbDriveSelect.value = prevSelected;
+      }
+      el.syncUsbBtn.disabled = false;
+      if (el.ejectUsbBtn) el.ejectUsbBtn.disabled = false;
+    }
+  }
+
   async function loadUsbDrives() {
     if (!el.usbDriveSelect) return;
     try {
       const r = await fetch("/api/usb/drives");
       if (!r.ok) return;
       const d = await r.json();
-      const drives = d.drives || [];
-      el.usbDriveSelect.innerHTML = "";
-      if (drives.length === 0) {
-        const opt = document.createElement("option");
-        opt.value = "";
-        opt.textContent = "No removable USB drives detected";
-        el.usbDriveSelect.append(opt);
-        el.syncUsbBtn.disabled = true;
-        if (el.ejectUsbBtn) el.ejectUsbBtn.disabled = true;
-      } else {
-        drives.forEach((dr) => {
-          const opt = document.createElement("option");
-          opt.value = dr.path;
-          opt.textContent = `${dr.label} (${dr.letter}) · ${formatBytes(dr.free_bytes)} free`;
-          el.usbDriveSelect.append(opt);
-        });
-        el.syncUsbBtn.disabled = false;
-        if (el.ejectUsbBtn) el.ejectUsbBtn.disabled = false;
-      }
+      renderUsbDrives(d.drives || [], false);
     } catch {
       // Ignore
     }
@@ -3112,6 +3136,137 @@
     }
   });
 
+  // Live Dynamic Sync (Library, USB Drives, Settings, Re-encode & Asset Hot-Reload)
+  let liveEventSource = null;
+  let liveStateCache = null;
+  let pendingAutoReload = false;
+  let pendingLibraryRefresh = false;
+
+  function hotSwapStylesheet(cssVersion) {
+    const link = document.querySelector('link[rel="stylesheet"][href*="/static/styles.css"]');
+    if (!link) return;
+    const nextHref = `/static/styles.css?v=${encodeURIComponent(cssVersion)}`;
+    if (link.getAttribute("href") !== nextHref) {
+      link.setAttribute("href", nextHref);
+    }
+  }
+
+  function isSafeToAutoReload() {
+    const isPlayingAudio =
+      Boolean(currentlyPlayingFile) &&
+      el.libraryAudio &&
+      !el.libraryAudio.paused &&
+      !el.libraryAudio.ended;
+    const isRenaming = Boolean(document.querySelector(".rename-inline-input"));
+    const hasUnsavedSettings =
+      el.viewSettings && !el.viewSettings.classList.contains("hidden") && isSettingsDirty();
+    return !isPlayingAudio && !isRenaming && !hasUnsavedSettings;
+  }
+
+  function maybeApplyPendingReload() {
+    if (pendingAutoReload && isSafeToAutoReload()) {
+      pendingAutoReload = false;
+      window.location.reload();
+    }
+  }
+
+  if (el.libraryAudio) {
+    el.libraryAudio.addEventListener("pause", () => {
+      if (pendingAutoReload) setTimeout(maybeApplyPendingReload, 400);
+    });
+    el.libraryAudio.addEventListener("ended", () => {
+      if (pendingAutoReload) setTimeout(maybeApplyPendingReload, 400);
+    });
+  }
+
+  function handleLiveStateUpdate(state) {
+    if (!state || typeof state !== "object") return;
+    if (!liveStateCache) {
+      liveStateCache = state;
+      if (Array.isArray(state.usb_drives)) {
+        renderUsbDrives(state.usb_drives, false);
+      }
+      if (state.reencode_running && !isReencodingNow) {
+        pollReencodeStatus();
+      }
+      return;
+    }
+
+    const prev = liveStateCache;
+    liveStateCache = state;
+
+    // 1. Live CSS hot-swap (zero page reload, zero audio interruption)
+    if (state.css_v && prev.css_v && state.css_v !== prev.css_v) {
+      hotSwapStylesheet(state.css_v);
+    }
+
+    // 2. Backend restart or JS/HTML update -> auto-reload cleanly when idle
+    const codeChanged =
+      (state.boot_id && prev.boot_id && state.boot_id !== prev.boot_id) ||
+      (state.js_v && prev.js_v && state.js_v !== prev.js_v) ||
+      (state.html_v && prev.html_v && state.html_v !== prev.html_v);
+    if (codeChanged) {
+      if (isSafeToAutoReload()) {
+        window.location.reload();
+        return;
+      }
+      if (!pendingAutoReload) {
+        pendingAutoReload = true;
+        showToast("App updated — will refresh automatically when idle", "info", 4000);
+      }
+    }
+
+    // 3. Dynamic Saved Audio library refresh on external/remote file changes
+    if (state.library_sig !== prev.library_sig || pendingLibraryRefresh) {
+      if (!document.querySelector(".rename-inline-input")) {
+        pendingLibraryRefresh = false;
+        loadLibrary();
+      } else {
+        pendingLibraryRefresh = true;
+      }
+    }
+
+    // 4. Dynamic USB plug-in / unplug / free-space updates
+    if (JSON.stringify(state.usb_drives || []) !== JSON.stringify(prev.usb_drives || [])) {
+      renderUsbDrives(state.usb_drives || [], true);
+    }
+
+    // 5. Dynamic cross-tab / cross-device settings sync
+    if (state.settings_rev !== prev.settings_rev && !isSettingsDirty()) {
+      loadSettings();
+    }
+
+    // 6. Auto-attach to re-encode progress if started elsewhere
+    if (state.reencode_running && !isReencodingNow) {
+      pollReencodeStatus();
+    }
+  }
+
+  function connectLiveStream() {
+    if (liveEventSource) liveEventSource.close();
+    const es = new EventSource("/api/live/events");
+    liveEventSource = es;
+
+    es.onopen = () => {
+      if (el.engineDot && el.engineDot.classList.contains("is-error")) {
+        checkHealth();
+      }
+    };
+
+    es.onmessage = (event) => {
+      try {
+        handleLiveStateUpdate(JSON.parse(event.data));
+      } catch {
+        // Ignore malformed event
+      }
+    };
+
+    es.onerror = () => {
+      es.close();
+      setTimeout(connectLiveStream, 1500);
+    };
+  }
+
   // Initialize + Handle Bookmarklet (?url=...&auto=1)
   applyTheme(localStorage.getItem("sonivex_theme") || "light");
   applyFormat(selectedFormat);
@@ -3119,6 +3274,7 @@
   loadSettings();
   loadLibrary();
   connectQueueStream();
+  connectLiveStream();
 
   const params = new URLSearchParams(window.location.search);
   const incomingUrl = (params.get("url") || "").trim();

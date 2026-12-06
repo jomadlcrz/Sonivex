@@ -25,7 +25,7 @@ import urllib.request
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -71,8 +71,21 @@ MIME_BY_EXT = {
 }
 _INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
+SERVER_BOOT_ID = uuid.uuid4().hex[:10]
+_settings_rev = 0
+_settings_file_mtime = 0
+
 app = FastAPI(title="Sonivex Local — YouTube to Audio", version="1.2.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def _no_cache_static_middleware(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/static/") and path.endswith((".js", ".css", ".html")):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
 
 
 def _load_settings() -> dict[str, Any]:
@@ -480,12 +493,135 @@ def _installed_ytdlp_version() -> str:
         return get_ytdlp_version()
 
 
+def _asset_mtime(filename: str) -> str:
+    try:
+        return str((STATIC_DIR / filename).stat().st_mtime_ns)
+    except OSError:
+        return "0"
+
+
+def _library_signature() -> str:
+    """Fast filesystem signature of the current output folder for live change detection."""
+    out_dir = _get_output_dir()
+    backup_dir = _get_backup_dir().resolve()
+    count = 0
+    total_size = 0
+    max_mtime = 0
+    names_hash = 0
+    try:
+        for p in _iter_audio_files(out_dir):
+            try:
+                if p.resolve().is_relative_to(backup_dir):
+                    continue
+                st = p.stat()
+                count += 1
+                total_size += st.st_size
+                if st.st_mtime_ns > max_mtime:
+                    max_mtime = st.st_mtime_ns
+                names_hash = (names_hash * 31 + hash(p.name)) & 0xFFFFFFFF
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return f"{out_dir}|{count}|{total_size}|{max_mtime}|{names_hash}"
+
+
+def _sync_settings_from_disk_if_changed() -> None:
+    """Reload settings.json automatically if edited externally on disk."""
+    global _settings_rev, _settings_file_mtime
+    try:
+        if not SETTINGS_FILE.exists():
+            return
+        mtime = SETTINGS_FILE.stat().st_mtime_ns
+        if _settings_file_mtime == 0:
+            _settings_file_mtime = mtime
+            return
+        if mtime != _settings_file_mtime:
+            with _settings_lock:
+                _settings.clear()
+                _settings.update(_load_settings())
+                _settings_file_mtime = mtime
+                _settings_rev += 1
+    except OSError:
+        pass
+
+
+def _build_live_state() -> dict[str, Any]:
+    _sync_settings_from_disk_if_changed()
+    with _reencode_lock:
+        reencode_running = bool(_reencode_state.get("running", False))
+    try:
+        usb_drives = list_removable_drives()
+    except Exception:
+        usb_drives = []
+    return {
+        "boot_id": SERVER_BOOT_ID,
+        "css_v": _asset_mtime("styles.css"),
+        "js_v": _asset_mtime("app.js"),
+        "html_v": _asset_mtime("index.html"),
+        "library_sig": _library_signature(),
+        "settings_rev": _settings_rev,
+        "reencode_running": reencode_running,
+        "usb_drives": usb_drives,
+    }
+
+
 @app.get("/")
-def serve_index() -> FileResponse:
+def serve_index() -> HTMLResponse:
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():
         raise HTTPException(status_code=500, detail="Frontend assets missing.")
-    return FileResponse(str(index_file))
+    html = index_file.read_text(encoding="utf-8")
+    css_v = _asset_mtime("styles.css")
+    js_v = _asset_mtime("app.js")
+    html = re.sub(r'(/static/styles\.css)(\?v=[^"\']*)?', rf'\1?v={css_v}', html)
+    html = re.sub(r'(/static/app\.js)(\?v=[^"\']*)?', rf'\1?v={js_v}', html)
+    return HTMLResponse(
+        content=html,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
+
+
+@app.get("/api/live/state")
+def get_live_state() -> dict[str, Any]:
+    return _build_live_state()
+
+
+@app.get("/api/live/events")
+async def stream_live_events(request: Request) -> StreamingResponse:
+    """Server-Sent Events stream for dynamic library, USB, settings, and asset updates."""
+
+    async def event_generator():
+        last_payload = ""
+        ticks_since_send = 0
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                state = await asyncio.to_thread(_build_live_state)
+                encoded = json.dumps(state, separators=(",", ":"), sort_keys=True)
+                if encoded != last_payload:
+                    yield f"data: {encoded}\n\n"
+                    last_payload = encoded
+                    ticks_since_send = 0
+                else:
+                    ticks_since_send += 1
+                    if ticks_since_send >= 18:
+                        yield ": keepalive\n\n"
+                        ticks_since_send = 0
+                await asyncio.sleep(1.2)
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/favicon.ico")
@@ -617,7 +753,13 @@ def update_settings(payload: SettingsRequest) -> dict[str, Any]:
         if payload.ai_ollama_url is not None and payload.ai_ollama_url.strip() != "":
             _settings["ai_ollama_url"] = payload.ai_ollama_url.strip()
 
+        global _settings_rev, _settings_file_mtime
         _save_settings(_settings)
+        try:
+            _settings_file_mtime = SETTINGS_FILE.stat().st_mtime_ns
+        except OSError:
+            pass
+        _settings_rev += 1
         return get_settings()
 
 
@@ -685,10 +827,12 @@ def run_ai_dj(payload: AiRunRequest) -> dict[str, Any]:
 
 @app.post("/api/clear-archive")
 def clear_archive() -> dict[str, int]:
+    global _settings_rev
     archive = _get_output_dir() / ARCHIVE_FILENAME
     count = _archive_count()
     if archive.exists():
         archive.unlink()
+    _settings_rev += 1
     return {"cleared": count}
 
 
@@ -1518,6 +1662,15 @@ if __name__ == "__main__":
 
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8000"))
+    is_pythonw = "pythonw" in Path(sys.executable).name.lower()
+    use_reload = (not is_pythonw) and os.environ.get("SONIVEX_RELOAD", "1") != "0"
     lan_ip = _get_lan_ip()
     print(f"Sonivex Local running at http://127.0.0.1:{port} (LAN: http://{lan_ip}:{port})")
-    uvicorn.run("app:app", host=host, port=port, reload=False)
+    uvicorn.run(
+        "app:app",
+        host=host,
+        port=port,
+        reload=use_reload,
+        reload_dirs=[str(BASE_DIR)] if use_reload else None,
+        reload_includes=["*.py"] if use_reload else None,
+    )
