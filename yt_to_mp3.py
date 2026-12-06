@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import difflib
+import json
 import math
 import os
 import re
@@ -32,6 +33,7 @@ ALLOWED_FORMATS = ("mp3", "m4a", "wav")
 ALLOWED_COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave")
 AUDIO_EXTENSIONS = {".mp3", ".m4a", ".wav"}
 ARCHIVE_FILENAME = ".sonivex_archive.txt"
+ARCHIVE_MAP_FILENAME = ".sonivex_archive_map.json"
 NORMALIZED_FILENAME = ".sonivex_normalized.txt"
 YOUTUBE_HOSTS = {
     "youtube.com",
@@ -45,18 +47,22 @@ _TIME_PART_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
 _CLUTTER_PATTERNS = [
     re.compile(
-        r"\s*[\(\[\{]\s*(?:"
-        r"official\s+(?:music\s+)?(?:video|audio|lyric\s+video|lyrics|visualizer|mv|hd\s+video)"
+        r"\s*[\(\[\{]\s*"
+        r"(?:(?:4k|8k|hd|uhd|hq|1080p|720p|full|remastered|remaster|upscaled)\s+)*"
+        r"(?:"
+        r"official\s+(?:(?:4k|8k|hd|uhd|hq|1080p|music|lyric(?:s)?|visualizer)\s+)*(?:video|audio|lyric(?:s)?|visualizer|mv|m/v)"
         r"|music\s+video"
         r"|lyric(?:s)?\s*(?:video)?"
         r"|audio\s*(?:only)?"
         r"|visualizer"
-        r"|full\s+(?:hd|audio|video)"
-        r"|hd|4k|hq|mv|m/v"
-        r")\s*[\)\]\}]",
+        r"|full\s+(?:hd|audio|video|song)"
+        r"|hd|4k|8k|uhd|hq|1080p|720p|mv|m/v|remastered|remaster"
+        r")"
+        r"(?:\s+(?:4k|8k|hd|uhd|hq|1080p|720p|remastered|remaster|upscaled|video|audio|only))*"
+        r"\s*[\)\]\}]",
         re.IGNORECASE,
     ),
-    re.compile(r"\s*\|\s*(?:official\s+(?:music\s+)?(?:video|audio)|lyrics?)\s*$", re.IGNORECASE),
+    re.compile(r"\s*\|\s*(?:(?:4k|hd|official)\s+)*(?:music\s+)?(?:video|audio|lyrics?)\s*$", re.IGNORECASE),
 ]
 _INVALID_FS_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -237,6 +243,116 @@ def _normalize_title_tokens(title: str) -> tuple[str, set[str], set[str], set[st
     # Keep word multiplicity (so "Please Please Please" != "Please") while staying order-insensitive
     sorted_str = " ".join(sorted(core))
     return sorted_str, core_set, variants, numbers
+
+
+def _extract_youtube_video_id(url: str) -> str:
+    """Extract the 11-char YouTube video ID from a watch/shorts/youtu.be URL, if present."""
+    try:
+        parsed = urlparse(url.strip())
+        host = (parsed.hostname or "").lower()
+        if host == "youtu.be" or host.endswith(".youtu.be"):
+            seg = parsed.path.strip("/").split("/")[0]
+            return seg if len(seg) == 11 else ""
+        if "v=" in parsed.query:
+            for part in parsed.query.split("&"):
+                if part.startswith("v="):
+                    vid = part[2:].strip()
+                    return vid if len(vid) == 11 else ""
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) >= 2 and parts[0] in ("shorts", "embed", "live"):
+            return parts[1] if len(parts[1]) == 11 else ""
+    except Exception:
+        pass
+    return ""
+
+
+def _load_archive_map(out_dir: Path) -> dict[str, str]:
+    map_path = out_dir / ARCHIVE_MAP_FILENAME
+    if not map_path.exists():
+        return {}
+    try:
+        data = json.loads(map_path.read_text(encoding="utf-8"))
+        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_archive_map(out_dir: Path, mapping: dict[str, str]) -> None:
+    map_path = out_dir / ARCHIVE_MAP_FILENAME
+    try:
+        map_path.write_text(json.dumps(mapping, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _remove_archive_keys(out_dir: Path, keys_to_remove: set[str]) -> None:
+    if not keys_to_remove:
+        return
+    archive_path = out_dir / ARCHIVE_FILENAME
+    if not archive_path.exists():
+        return
+    try:
+        lines = archive_path.read_text(encoding="utf-8").splitlines()
+        kept = [ln for ln in lines if ln.strip() and ln.strip() not in keys_to_remove]
+        if len(kept) != len([ln for ln in lines if ln.strip()]):
+            archive_path.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def record_archive_mapping(out_dir: Path, video_id: str, rel_filename: str) -> None:
+    vid = str(video_id or "").strip()
+    if not vid or not rel_filename:
+        return
+    mapping = _load_archive_map(out_dir)
+    mapping[f"youtube {vid}"] = rel_filename
+    _save_archive_map(out_dir, mapping)
+
+
+def remove_file_from_archive(out_dir: Path, rel_filename: str) -> None:
+    """Remove any archive entry mapped to a deleted file so it can be downloaded again."""
+    norm_rel = rel_filename.replace("\\", "/")
+    mapping = _load_archive_map(out_dir)
+    stale_keys = {k for k, v in mapping.items() if v.replace("\\", "/") == norm_rel}
+    if stale_keys:
+        for k in stale_keys:
+            mapping.pop(k, None)
+        _save_archive_map(out_dir, mapping)
+        _remove_archive_keys(out_dir, stale_keys)
+
+
+def update_archive_mapping(out_dir: Path, old_rel: str, new_rel: str) -> None:
+    """Keep archive mapping in sync when a saved file is renamed or moved."""
+    old_norm = old_rel.replace("\\", "/")
+    new_norm = new_rel.replace("\\", "/")
+    mapping = _load_archive_map(out_dir)
+    changed = False
+    for k, v in list(mapping.items()):
+        if v.replace("\\", "/") == old_norm:
+            mapping[k] = new_norm
+            changed = True
+    if changed:
+        _save_archive_map(out_dir, mapping)
+
+
+def prune_deleted_from_archive(out_dir: Path, allow_legacy_video_id: str = "") -> None:
+    """Prune archive entries whose saved files were deleted from disk (in-app or Explorer)."""
+    mapping = _load_archive_map(out_dir)
+    stale_keys: set[str] = set()
+    changed = False
+    for key, rel in list(mapping.items()):
+        if not (out_dir / rel).exists():
+            stale_keys.add(key)
+            mapping.pop(key, None)
+            changed = True
+    if changed:
+        _save_archive_map(out_dir, mapping)
+    if allow_legacy_video_id:
+        legacy_key = f"youtube {allow_legacy_video_id}"
+        mapped_rel = mapping.get(legacy_key)
+        if not mapped_rel or not (out_dir / mapped_rel).exists():
+            stale_keys.add(legacy_key)
+    _remove_archive_keys(out_dir, stale_keys)
 
 
 def find_duplicate_file(title: str, directory: Path) -> Path | None:
@@ -790,6 +906,8 @@ def download_mp3(
     # Skip duplicates via archive + fuzzy existing filename match (disabled when trimming a clip)
     use_archive = skip_duplicates and start_sec is None and end_sec is None
     if use_archive:
+        single_vid_id = "" if allow_playlist else _extract_youtube_video_id(cleaned_url)
+        prune_deleted_from_archive(out_path, allow_legacy_video_id=single_vid_id)
         ydl_opts["download_archive"] = str(archive_path)
 
         def _duplicate_filter(info_dict: dict[str, Any], *, incomplete: bool = False) -> str | None:
@@ -905,6 +1023,12 @@ def download_mp3(
             stat = final_file.stat()
             if normalize_audio and fmt == "mp3":
                 record_normalized_file(final_file, out_path)
+            vid_id = str(meta.get("id") or "")
+            if vid_id:
+                try:
+                    record_archive_mapping(out_path, vid_id, final_file.relative_to(out_path).as_posix())
+                except Exception:
+                    pass
             thumb_url = _pick_thumbnail(meta) or state.get("thumbnail", "")
             if thumb_url:
                 _save_sidecar_cover(out_path, final_file.stem, thumb_url)

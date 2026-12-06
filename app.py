@@ -54,8 +54,10 @@ from yt_to_mp3 import (
     preview_youtube_url,
     record_normalized_file,
     reencode_audio_file,
+    remove_file_from_archive,
     search_youtube,
     sync_library_to_usb,
+    update_archive_mapping,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -1456,15 +1458,21 @@ class BulkMoveRequest(BaseModel):
 
 @app.post("/api/files/bulk-delete")
 def bulk_delete_files(payload: BulkFilesRequest) -> dict[str, Any]:
+    global _settings_rev
+    out_dir = _get_output_dir().resolve()
     deleted = 0
     failed = 0
     for name in payload.filenames:
         try:
             path = _resolve_download_file(name)
+            rel = path.relative_to(out_dir).as_posix()
             path.unlink()
+            remove_file_from_archive(out_dir, rel)
             deleted += 1
         except Exception:
             failed += 1
+    if deleted > 0:
+        _settings_rev += 1
     return {"deleted": deleted, "failed": failed}
 
 
@@ -1495,7 +1503,9 @@ def bulk_move_files(payload: BulkMoveRequest) -> dict[str, Any]:
             if target.resolve() == src.resolve() or target.exists():
                 skipped += 1
                 continue
+            old_rel = src.relative_to(out_dir).as_posix()
             src.rename(target)
+            update_archive_mapping(out_dir, old_rel, target.relative_to(out_dir).as_posix())
             moved += 1
         except Exception:
             skipped += 1
@@ -1729,7 +1739,10 @@ def rename_file(filename: str, payload: RenameRequest) -> dict[str, str]:
         raise HTTPException(status_code=409, detail="A file with that name already exists.")
 
     old_stem = path.stem
+    old_rel = path.relative_to(out_dir).as_posix()
     path.rename(target)
+    new_rel = target.relative_to(out_dir).as_posix()
+    update_archive_mapping(out_dir, old_rel, new_rel)
     covers_dir = out_dir / ".sonivex_covers"
     old_cover = covers_dir / f"{old_stem}.jpg"
     if old_cover.exists():
@@ -1742,8 +1755,13 @@ def rename_file(filename: str, payload: RenameRequest) -> dict[str, str]:
 
 @app.delete("/api/files/{filename:path}")
 def delete_file(filename: str) -> dict[str, str]:
+    global _settings_rev
+    out_dir = _get_output_dir().resolve()
     path = _resolve_download_file(filename)
+    rel = path.relative_to(out_dir).as_posix()
     path.unlink()
+    remove_file_from_archive(out_dir, rel)
+    _settings_rev += 1
     return {"deleted": filename}
 
 
