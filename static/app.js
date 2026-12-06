@@ -2030,7 +2030,7 @@
 
     const totalBytes = files.reduce((sum, f) => sum + (f.size_bytes || 0), 0);
     const corruptedNote = totalCorrupted > 0 ? `  •  ${totalCorrupted} corrupted` : "";
-    const freeNote = diskFreeBytes > 0 ? `  •  ${formatBytes(diskFreeBytes)} free` : "";
+    const freeNote = diskFreeBytes > 0 ? `  •  ${formatBytes(diskFreeBytes).replace(/ /g, "\u00A0")}\u00A0free` : "";
     el.librarySummary.textContent =
       query || corruptedOnlyFilter || selectedFolder
         ? `Showing ${files.length} of ${allLibraryFiles.length} tracks  •  ${formatBytes(totalBytes)}${freeNote}`

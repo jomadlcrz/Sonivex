@@ -3105,6 +3105,19 @@ body.modal-open {
 }
 
 @media (max-width: 640px) {
+  .usb-sync-row {
+    flex-wrap: wrap;
+  }
+
+  .usb-sync-row .settings-select {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+
+  .usb-sync-row .btn {
+    flex: 1 1 0;
+  }
+
   .sticky-mini-progress {
     display: block;
   }
