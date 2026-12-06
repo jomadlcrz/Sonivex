@@ -2378,6 +2378,21 @@ body.has-sticky-player .toast-container {
   font-weight: 500;
 }
 
+.footer-link {
+  color: #ffffff;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(255, 255, 255, 0.45);
+  transition: text-decoration-color 0.15s ease, color 0.15s ease;
+}
+
+.footer-link:hover,
+.footer-link:focus-visible {
+  color: #ffffff;
+  text-decoration-color: #ffffff;
+}
+
 .footer-note {
   margin: 0;
   color: #a1a1aa;
