@@ -268,9 +268,12 @@ body {
 
 /* Header */
 .site-header {
+  position: relative;
+  z-index: 900;
   width: 100%;
   background-color: var(--bg-chrome);
   border-bottom: 1px solid var(--border-chrome);
+  transition: transform 0.35s ease, opacity 0.35s ease;
 }
 
 .header-inner {
@@ -2113,6 +2116,7 @@ body {
   background-color: var(--bg-white);
   border-top: 1px solid var(--border-subtle);
   box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.14);
+  transition: transform 0.35s ease, opacity 0.35s ease;
 }
 
 .sticky-player-inner {
@@ -2717,10 +2721,89 @@ body.modal-open {
   gap: 2px;
 }
 
-.lyrics-modal-card {
-  max-width: 560px;
+.lyrics-stage {
+  position: fixed;
+  top: 69px;
+  left: 0;
+  right: 0;
+  bottom: 72px;
+  z-index: 800;
+  background-color: var(--bg-page);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  animation: fadeIn 0.16s ease-out;
+  transition: top 0.35s ease, bottom 0.35s ease;
+}
+
+.lyrics-stage-inner {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 20px 24px 64px;
   display: flex;
   flex-direction: column;
+}
+
+.lyrics-stage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-light);
+  flex-shrink: 0;
+  max-height: 70px;
+  overflow: hidden;
+  transition: opacity 0.3s ease, max-height 0.35s ease, padding 0.35s ease;
+}
+
+/* Auto-hide immersive mode when user is idle in Lyrics view */
+body.lyrics-idle .site-header {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.lyrics-idle .sticky-player {
+  transform: translateY(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.lyrics-idle .lyrics-stage {
+  top: 0;
+  bottom: 0;
+  cursor: none;
+  scrollbar-width: none;
+}
+
+body.lyrics-idle .lyrics-stage::-webkit-scrollbar {
+  display: none;
+}
+
+body.lyrics-idle .lyrics-stage-header {
+  opacity: 0;
+  max-height: 0;
+  padding-bottom: 0;
+  border-bottom-color: transparent;
+  pointer-events: none;
+}
+
+.lyrics-stage-title-wrap {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lyrics-stage-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .lyrics-header-actions {
@@ -2732,21 +2815,17 @@ body.modal-open {
 
 .lyrics-body {
   position: relative;
-  padding: 20px 24px 28px;
-  max-height: 62vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scroll-behavior: smooth;
+  padding: 28px 8px 48px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 .lyrics-status {
-  margin: 24px 0;
+  margin: 48px 0;
   text-align: center;
   color: var(--ink-muted);
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .lyric-line {
@@ -2754,12 +2833,13 @@ body.modal-open {
   text-align: left;
   background: transparent;
   border: none;
-  padding: 6px 10px;
-  border-radius: var(--radius-control);
+  padding: 8px 14px;
+  border-radius: 8px;
   font-family: inherit;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.45;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
   color: var(--ink-muted);
   cursor: pointer;
   transition: color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
@@ -3383,7 +3463,142 @@ body.modal-open {
   box-shadow: 0 8px 22px rgba(201, 42, 42, 0.35);
 }
 
+/* Desktop 3-Zone Music Player Bar (> 640px) */
+@media (min-width: 641px) {
+  .sticky-player-inner {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(260px, 560px) minmax(170px, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 18px;
+    row-gap: 2px;
+    align-items: center;
+    min-height: 68px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .sticky-player-left {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .sticky-player-thumb {
+    width: 48px;
+    height: 48px;
+    border-radius: 6px;
+  }
+
+  .sticky-player-meta {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .sticky-player-nav {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: center;
+    gap: 10px;
+  }
+
+  .sticky-player-scrubber {
+    grid-column: 2;
+    grid-row: 2;
+    width: 100%;
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .sticky-player-right {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    justify-self: end;
+    gap: 4px;
+  }
+
+  .sticky-player-nav .icon-btn,
+  .sticky-player-right .icon-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: var(--ink-muted);
+  }
+
+  .sticky-player-nav .icon-btn:hover,
+  .sticky-player-right .icon-btn:hover {
+    background: transparent;
+    color: var(--ink-primary);
+  }
+
+  .sticky-player-nav .player-mode-btn.is-active,
+  .sticky-player-right .player-lyrics-btn.is-active {
+    background: transparent;
+    border: none;
+    color: var(--accent-red);
+  }
+
+  .sticky-player-nav .player-play-btn {
+    width: 32px;
+    height: 32px;
+    background: var(--ink-primary);
+    color: var(--bg-white);
+  }
+
+  .sticky-player-nav .player-play-btn:hover {
+    transform: scale(1.06);
+  }
+
+  [data-theme="dark"] .sticky-player-nav .player-play-btn {
+    background: #ffffff;
+    color: #131316;
+  }
+}
+
+/* Inline sleek horizontal volume slider on desktop >= 900px */
+@media (min-width: 900px) {
+  .volume-wrap {
+    display: inline-flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .volume-popover {
+    position: static;
+    transform: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0 4px 0 0;
+    width: auto;
+    height: auto;
+  }
+
+  .volume-slider {
+    writing-mode: horizontal-tb;
+    direction: ltr;
+    width: 84px;
+    height: 4px;
+    transform: none;
+  }
+}
+
 @media (max-width: 640px) {
+  .sticky-player-left {
+    order: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
   .usb-sync-row {
     flex-wrap: wrap;
   }

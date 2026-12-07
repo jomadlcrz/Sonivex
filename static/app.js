@@ -915,6 +915,9 @@
       setUnsavedModalOpen(true);
       return;
     }
+    if (el.lyricsModal && !el.lyricsModal.classList.contains("hidden")) {
+      setLyricsModalOpen(false);
+    }
     el.tabButtons.forEach((btn) => {
       const isActive = btn.dataset.tab === target;
       btn.classList.toggle("active", isActive);
@@ -1599,6 +1602,7 @@
 
   function stopAndClosePlayer() {
     setMobileSheetOpen(false);
+    if (typeof setLyricsModalOpen === "function") setLyricsModalOpen(false);
     clearLastTrackState();
     el.libraryAudio.pause();
     el.libraryAudio.removeAttribute("src");
@@ -3450,8 +3454,46 @@
   let activeLyricIndex = -1;
   let lyricsRafId = null;
   let userLyricsScrollUntil = 0;
+  let lyricsIdleTimer = null;
 
-  [el.lyricsBody, el.sheetLyricsBody].forEach((box) => {
+  function clearLyricsIdle() {
+    clearTimeout(lyricsIdleTimer);
+    lyricsIdleTimer = null;
+    document.body.classList.remove("lyrics-idle");
+  }
+
+  function scheduleLyricsIdle() {
+    clearTimeout(lyricsIdleTimer);
+    document.body.classList.remove("lyrics-idle");
+    const isDesktopStageOpen =
+      el.lyricsModal && !el.lyricsModal.classList.contains("hidden") && window.innerWidth > 640;
+    const isPlayingNow =
+      el.libraryAudio && !el.libraryAudio.paused && !el.libraryAudio.ended;
+    if (!isDesktopStageOpen || !isPlayingNow) return;
+    lyricsIdleTimer = setTimeout(() => {
+      const stillOpen =
+        el.lyricsModal && !el.lyricsModal.classList.contains("hidden") && window.innerWidth > 640;
+      const stillPlaying =
+        el.libraryAudio && !el.libraryAudio.paused && !el.libraryAudio.ended;
+      if (stillOpen && stillPlaying) {
+        document.body.classList.add("lyrics-idle");
+      }
+    }, 3000);
+  }
+
+  ["mousemove", "mousedown", "keydown", "wheel", "touchstart"].forEach((evt) => {
+    window.addEventListener(
+      evt,
+      () => {
+        if (el.lyricsModal && !el.lyricsModal.classList.contains("hidden")) {
+          scheduleLyricsIdle();
+        }
+      },
+      { passive: true }
+    );
+  });
+
+  [el.lyricsModal, el.sheetLyricsBody].forEach((box) => {
     if (!box) return;
     const pauseAutoScroll = () => {
       userLyricsScrollUntil = Date.now() + 4000;
@@ -3495,9 +3537,18 @@
       if (isAnyLyricsSurfaceOpen() && currentLyricsLines.length) {
         startLyricsRaf();
       }
+      if (el.lyricsModal && !el.lyricsModal.classList.contains("hidden")) {
+        scheduleLyricsIdle();
+      }
     });
-    el.libraryAudio.addEventListener("pause", stopLyricsRaf);
-    el.libraryAudio.addEventListener("ended", stopLyricsRaf);
+    el.libraryAudio.addEventListener("pause", () => {
+      stopLyricsRaf();
+      clearLyricsIdle();
+    });
+    el.libraryAudio.addEventListener("ended", () => {
+      stopLyricsRaf();
+      clearLyricsIdle();
+    });
   }
 
   function setLyricsModalOpen(open) {
@@ -3511,8 +3562,10 @@
     document.body.classList.toggle("modal-open", open || hasOtherModal);
     if (open) {
       loadLyricsForCurrentTrack(false);
-    } else if (!isAnyLyricsSurfaceOpen()) {
-      stopLyricsRaf();
+      scheduleLyricsIdle();
+    } else {
+      clearLyricsIdle();
+      if (!isAnyLyricsSurfaceOpen()) stopLyricsRaf();
     }
   }
 
@@ -3540,8 +3593,12 @@
       if (activeLyricIndex >= 0 && nodes[activeLyricIndex] && container.offsetParent !== null) {
         if (forceScroll || Date.now() >= userLyricsScrollUntil) {
           const activeEl = nodes[activeLyricIndex];
-          const targetTop = activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
-          container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+          const scroller = container === el.lyricsBody && el.lyricsModal ? el.lyricsModal : container;
+          const sRect = scroller.getBoundingClientRect();
+          const aRect = activeEl.getBoundingClientRect();
+          const targetTop =
+            scroller.scrollTop + (aRect.top - sRect.top) - scroller.clientHeight / 2 + aRect.height / 2;
+          scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
         }
       }
     });
@@ -3682,11 +3739,6 @@
   }
   if (el.lyricsRefreshBtn) {
     el.lyricsRefreshBtn.addEventListener("click", () => loadLyricsForCurrentTrack(true));
-  }
-  if (el.lyricsModal) {
-    el.lyricsModal.addEventListener("click", (e) => {
-      if (e.target === el.lyricsModal) setLyricsModalOpen(false);
-    });
   }
 
   if (el.shortcutsModalClose) {

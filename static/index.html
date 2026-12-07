@@ -683,27 +683,29 @@
           <div id="sticky-mini-progress-fill" class="sticky-mini-progress-fill"></div>
         </div>
         <div class="container sticky-player-inner">
+          <div class="sticky-player-left">
+            <img id="library-player-thumb" class="sticky-player-thumb hidden" title="Jump to playing track" alt="" />
+            <div id="player-meta-jump" class="sticky-player-meta" title="Jump to playing track">
+              <span class="sticky-player-label">Now Playing</span>
+              <span id="library-player-title" class="library-player-title"></span>
+            </div>
+          </div>
           <div class="sticky-player-nav">
             <button type="button" id="player-shuffle-btn" class="icon-btn player-mode-btn" title="Shuffle: Off" aria-label="Toggle shuffle">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
             </button>
             <button type="button" id="player-prev-btn" class="icon-btn" title="Previous track" aria-label="Previous track">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="3" height="14"/><polygon points="20,5 8,12 20,19"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="3" height="14"/><polygon points="20,5 8,12 20,19"/></svg>
             </button>
             <button type="button" id="player-play-btn" class="player-play-btn" title="Play / Pause" aria-label="Play or pause">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
             </button>
             <button type="button" id="player-next-btn" class="icon-btn" title="Next track" aria-label="Next track">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="4,5 16,12 4,19"/><rect x="17" y="5" width="3" height="14"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="4,5 16,12 4,19"/><rect x="17" y="5" width="3" height="14"/></svg>
             </button>
             <button type="button" id="player-repeat-btn" class="icon-btn player-mode-btn" title="Repeat: Off" aria-label="Toggle repeat">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
             </button>
-          </div>
-          <img id="library-player-thumb" class="sticky-player-thumb hidden" title="Jump to playing track" alt="" />
-          <div id="player-meta-jump" class="sticky-player-meta" title="Jump to playing track">
-            <span class="sticky-player-label">Now Playing</span>
-            <span id="library-player-title" class="library-player-title"></span>
           </div>
           <div class="sticky-player-scrubber">
             <span id="player-current-time" class="player-time">0:00</span>
@@ -946,25 +948,22 @@
       </div>
     </div>
 
-    <!-- Synced Lyrics Modal -->
-    <div id="lyrics-modal" class="shortcuts-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lyrics-modal-title">
-      <div class="shortcuts-modal-card lyrics-modal-card">
-        <div class="shortcuts-modal-header">
-          <div>
-            <h2 id="lyrics-modal-title" class="shortcuts-modal-title">Lyrics</h2>
+    <!-- Desktop Full-Stage Lyrics View (sits between Header and Bottom Player Bar) -->
+    <div id="lyrics-modal" class="lyrics-stage hidden" role="region" aria-label="Synced Lyrics">
+      <div class="container lyrics-stage-inner">
+        <div class="lyrics-stage-header">
+          <div class="lyrics-stage-title-wrap">
+            <h2 id="lyrics-modal-title" class="lyrics-stage-title">Lyrics</h2>
             <p id="lyrics-modal-sub" class="shortcuts-modal-sub hidden"></p>
           </div>
           <div class="lyrics-header-actions">
             <button type="button" id="lyrics-refresh-btn" class="icon-btn" title="Refresh lyrics" aria-label="Refresh lyrics">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            </button>
-            <button type="button" id="lyrics-modal-close" class="icon-btn" aria-label="Close lyrics">
-              &times;
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             </button>
           </div>
         </div>
-        <div id="lyrics-body" class="lyrics-body">
-          <p class="lyrics-status">Play a saved track to view synced lyrics.</p>
+        <div id="lyrics-body" class="lyrics-body lyrics-stage-body">
+          <p class="lyrics-status">Play a track to view lyrics.</p>
         </div>
       </div>
     </div>
