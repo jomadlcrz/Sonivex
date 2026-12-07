@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 import urllib.error
 import urllib.request
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
@@ -30,6 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ai_agent import run_ai_agent
+from lyrics_aligner import align_lyrics_to_audio, is_aligner_available
 from yt_to_mp3 import (
     ALLOWED_BITRATES,
     ALLOWED_COOKIE_BROWSERS,
@@ -1489,6 +1490,9 @@ def _cleanup_sidecar_cover(out_dir: Path, stem: str) -> None:
             target = covers_dir / f"{stem}{ext}"
             if target.exists():
                 target.unlink()
+        lyrics_file = out_dir / ".sonivex_lyrics" / f"{stem}.json"
+        if lyrics_file.exists():
+            lyrics_file.unlink()
     except OSError:
         pass
 
@@ -1736,6 +1740,254 @@ def _resolve_or_fetch_cover(path: Path) -> tuple[bytes, str] | None:
     return None
 
 
+_LRC_LINE_RE = re.compile(r"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]")
+_lyrics_fetch_lock = threading.Lock()
+
+
+def _parse_lrc(lrc_text: str) -> list[dict[str, Any]]:
+    """Parse LRC time-synced lyrics into sorted [{time, text}] entries."""
+    parsed: list[dict[str, Any]] = []
+    for raw_line in (lrc_text or "").splitlines():
+        matches = list(_LRC_LINE_RE.finditer(raw_line))
+        if not matches:
+            continue
+        text = _LRC_LINE_RE.sub("", raw_line).strip()
+        for m in matches:
+            mins = int(m.group(1))
+            secs = int(m.group(2))
+            frac_str = m.group(3) or "0"
+            frac = int(frac_str) / (1000.0 if len(frac_str) == 3 else 100.0 if len(frac_str) == 2 else 10.0)
+            ts = round(mins * 60.0 + secs + frac, 2)
+            parsed.append({"time": ts, "text": text})
+    parsed.sort(key=lambda item: item["time"])
+    return parsed
+
+
+def _split_artist_title(stem: str) -> tuple[str, str]:
+    cleaned = re.sub(
+        r"\s*\([^)]*(?:official|lyric|audio|video|4k|hd|remaster)[^)]*\)",
+        "",
+        stem,
+        flags=re.IGNORECASE,
+    ).strip()
+    if " - " in cleaned:
+        artist, track = cleaned.split(" - ", 1)
+        return artist.strip(), track.strip()
+    return "", cleaned.strip()
+
+
+def _lrclib_json(endpoint: str, params: dict[str, Any]) -> Any:
+    url = f"https://lrclib.net/api/{endpoint}?{urlencode(params)}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "SonivexLocal/1.2 (https://github.com/jomadlcrz)",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _fetch_lyrics_for_file(path: Path, force_refresh: bool = False) -> dict[str, Any]:
+    out_dir = _get_output_dir().resolve()
+    lyrics_dir = out_dir / ".sonivex_lyrics"
+    cache_file = lyrics_dir / f"{path.stem}.json"
+
+    aligner_ready = is_aligner_available()
+    if not force_refresh and cache_file.exists():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if "synced" in cached and (not aligner_ready or cached.get("aligned")):
+                return cached
+        except Exception:
+            pass
+
+    artist, title = _split_artist_title(path.stem)
+    duration = 0
+    try:
+        meta = _read_audio_meta(path)
+        duration = int(round(meta.get("duration") or 0))
+    except Exception:
+        pass
+
+    result: dict[str, Any] = {
+        "found": False,
+        "synced": False,
+        "aligned": False,
+        "lines": [],
+        "plain": "",
+        "artist": artist,
+        "title": title or path.stem,
+        "source": "LRCLIB",
+    }
+
+    with _lyrics_fetch_lock:
+        if not force_refresh and cache_file.exists():
+            try:
+                cached = json.loads(cache_file.read_text(encoding="utf-8"))
+                if "synced" in cached and (not aligner_ready or cached.get("aligned")):
+                    return cached
+            except Exception:
+                pass
+        hit: dict[str, Any] | None = None
+        network_error = False
+        try:
+            if artist and title:
+                params: dict[str, Any] = {"artist_name": artist, "track_name": title}
+                if duration > 0:
+                    params["duration"] = duration
+                try:
+                    hit = _lrclib_json("get", params)
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 404:
+                        raise
+            if not hit or not hit.get("syncedLyrics"):
+                query = f"{artist} {title}".strip() or path.stem
+                candidates = _lrclib_json("search", {"q": query})
+                if isinstance(candidates, list) and candidates:
+                    def _score(item: dict[str, Any]) -> tuple[int, float]:
+                        has_sync = 1 if item.get("syncedLyrics") else 0
+                        has_plain = 1 if item.get("plainLyrics") else 0
+                        d = float(item.get("duration") or 0)
+                        diff = abs(d - duration) if (duration > 0 and d > 0) else 0.0
+                        return (has_sync * 2 + has_plain, -diff)
+
+                    best = max(candidates, key=_score)
+                    if best.get("syncedLyrics") or (not hit and best.get("plainLyrics")):
+                        hit = best
+        except Exception:
+            network_error = True
+
+        if hit:
+            synced_raw = str(hit.get("syncedLyrics") or "").strip()
+            plain_raw = str(hit.get("plainLyrics") or "").strip()
+            lines = _parse_lrc(synced_raw) if synced_raw else []
+            if lines:
+                result["found"] = True
+                result["synced"] = True
+                result["lines"] = lines
+                result["plain"] = plain_raw
+            elif plain_raw:
+                result["found"] = True
+                result["synced"] = False
+                result["plain"] = plain_raw
+            result["artist"] = str(hit.get("artistName") or artist)
+            result["title"] = str(hit.get("trackName") or title or path.stem)
+
+        # Run local forced-alignment against the actual MP3 vocal waveform for exact timing
+        if aligner_ready:
+            try:
+                aligned_lines = align_lyrics_to_audio(
+                    path,
+                    lyric_lines=result["lines"] or None,
+                    plain_lyrics=result["plain"],
+                )
+                if aligned_lines:
+                    result["found"] = True
+                    result["synced"] = True
+                    result["aligned"] = True
+                    result["lines"] = aligned_lines
+                    result["source"] = "AI Audio-Aligned"
+            except Exception:
+                pass
+
+        if not network_error or result["aligned"]:
+            try:
+                lyrics_dir.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+
+    return result
+
+
+_stream_lyrics_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+@app.get("/api/lyrics-query")
+def get_query_lyrics(
+    title: str = Query(..., min_length=1, max_length=250),
+    duration: int = Query(default=0, ge=0),
+    refresh: int = Query(default=0),
+) -> dict[str, Any]:
+    """Fetch synced LRCLIB lyrics for a live YouTube preview stream (cached in memory)."""
+    clean_q = re.sub(r"^(?:Preview|Clip)\s*:\s*", "", title.strip(), flags=re.IGNORECASE).strip()
+    cache_key = f"{clean_q.lower()}|{duration}"
+    now = time.monotonic()
+    if not refresh:
+        cached = _stream_lyrics_cache.get(cache_key)
+        if cached and (now - cached[0]) < 1800:
+            return cached[1]
+
+    artist, track = _split_artist_title(clean_q)
+    result: dict[str, Any] = {
+        "found": False,
+        "synced": False,
+        "aligned": False,
+        "lines": [],
+        "plain": "",
+        "artist": artist,
+        "title": track or clean_q,
+        "source": "LRCLIB",
+    }
+    hit: dict[str, Any] | None = None
+    try:
+        if artist and track:
+            params: dict[str, Any] = {"artist_name": artist, "track_name": track}
+            if duration > 0:
+                params["duration"] = duration
+            try:
+                hit = _lrclib_json("get", params)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404:
+                    raise
+        if not hit or not hit.get("syncedLyrics"):
+            q_str = f"{artist} {track}".strip() or clean_q
+            candidates = _lrclib_json("search", {"q": q_str})
+            if isinstance(candidates, list) and candidates:
+                def _score(item: dict[str, Any]) -> tuple[int, float]:
+                    has_sync = 1 if item.get("syncedLyrics") else 0
+                    has_plain = 1 if item.get("plainLyrics") else 0
+                    d = float(item.get("duration") or 0)
+                    diff = abs(d - duration) if (duration > 0 and d > 0) else 0.0
+                    return (has_sync * 2 + has_plain, -diff)
+
+                best = max(candidates, key=_score)
+                if best.get("syncedLyrics") or (not hit and best.get("plainLyrics")):
+                    hit = best
+    except Exception:
+        return result
+
+    if hit:
+        synced_raw = str(hit.get("syncedLyrics") or "").strip()
+        plain_raw = str(hit.get("plainLyrics") or "").strip()
+        lines = _parse_lrc(synced_raw) if synced_raw else []
+        if lines:
+            result["found"] = True
+            result["synced"] = True
+            result["lines"] = lines
+            result["plain"] = plain_raw
+        elif plain_raw:
+            result["found"] = True
+            result["synced"] = False
+            result["plain"] = plain_raw
+        result["artist"] = str(hit.get("artistName") or artist)
+        result["title"] = str(hit.get("trackName") or track or clean_q)
+
+    _stream_lyrics_cache[cache_key] = (now, result)
+    if len(_stream_lyrics_cache) > 40:
+        oldest = min(_stream_lyrics_cache.items(), key=lambda kv: kv[1][0])[0]
+        _stream_lyrics_cache.pop(oldest, None)
+    return result
+
+
+@app.get("/api/lyrics/{filename:path}")
+def get_file_lyrics(filename: str, refresh: int = Query(default=0)) -> dict[str, Any]:
+    path = _resolve_download_file(filename)
+    return _fetch_lyrics_for_file(path, force_refresh=bool(refresh))
+
+
 @app.get("/api/cover/{filename:path}")
 def get_file_cover(filename: str) -> Response:
     path = _resolve_download_file(filename)
@@ -1787,6 +2039,12 @@ def rename_file(filename: str, payload: RenameRequest) -> dict[str, str]:
     if old_cover.exists():
         try:
             old_cover.rename(covers_dir / f"{target.stem}.jpg")
+        except OSError:
+            pass
+    old_lyrics = out_dir / ".sonivex_lyrics" / f"{old_stem}.json"
+    if old_lyrics.exists():
+        try:
+            old_lyrics.rename(out_dir / ".sonivex_lyrics" / f"{target.stem}.json")
         except OSError:
             pass
     return {"filename": target.relative_to(out_dir).as_posix(), "title": target.stem}

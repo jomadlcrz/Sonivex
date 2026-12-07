@@ -720,6 +720,9 @@
             <span id="player-duration" class="player-time">0:00</span>
           </div>
           <div class="sticky-player-right">
+            <button type="button" id="player-lyrics-btn" class="icon-btn player-lyrics-btn" title="Synced Lyrics (L)" aria-label="Show synced lyrics">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            </button>
             <div class="volume-wrap">
               <div class="volume-popover">
                 <input
@@ -820,6 +823,18 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
           </button>
         </div>
+
+        <section id="sheet-lyrics-card" class="sheet-lyrics-card" aria-label="Lyrics">
+          <div class="sheet-lyrics-header">
+            <span class="sheet-lyrics-heading">Lyrics</span>
+            <button type="button" id="sheet-lyrics-refresh" class="icon-btn" title="Refresh lyrics" aria-label="Refresh lyrics">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+          </div>
+          <div id="sheet-lyrics-body" class="sheet-lyrics-body">
+            <p class="lyrics-status">Searching lyrics...</p>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -927,6 +942,29 @@
           <button type="button" id="confirm-ok-btn" class="btn btn-primary btn-sm">
             Confirm
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Synced Lyrics Modal -->
+    <div id="lyrics-modal" class="shortcuts-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lyrics-modal-title">
+      <div class="shortcuts-modal-card lyrics-modal-card">
+        <div class="shortcuts-modal-header">
+          <div>
+            <h2 id="lyrics-modal-title" class="shortcuts-modal-title">Lyrics</h2>
+            <p id="lyrics-modal-sub" class="shortcuts-modal-sub hidden"></p>
+          </div>
+          <div class="lyrics-header-actions">
+            <button type="button" id="lyrics-refresh-btn" class="icon-btn" title="Refresh lyrics" aria-label="Refresh lyrics">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+            <button type="button" id="lyrics-modal-close" class="icon-btn" aria-label="Close lyrics">
+              &times;
+            </button>
+          </div>
+        </div>
+        <div id="lyrics-body" class="lyrics-body">
+          <p class="lyrics-status">Play a saved track to view synced lyrics.</p>
         </div>
       </div>
     </div>
