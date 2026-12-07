@@ -4074,6 +4074,17 @@
     };
   }
 
+  // Auto-close mobile-only Now Playing sheet when viewport resizes to Desktop (> 640px)
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 640) {
+      if (el.mobilePlayerSheet && !el.mobilePlayerSheet.classList.contains("hidden")) {
+        setMobileSheetOpen(false);
+      }
+    } else if (typeof clearLyricsIdle === "function") {
+      clearLyricsIdle();
+    }
+  });
+
   // Initialize + Handle Bookmarklet (?url=...&auto=1)
   applyTheme(localStorage.getItem("sonivex_theme") || "light");
   applyFormat(selectedFormat);
