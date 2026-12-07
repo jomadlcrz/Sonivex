@@ -633,10 +633,22 @@
     el.saveSettingsBtn.textContent = isSettingsDirty() ? "Save Settings •" : "Save Settings";
   }
 
+  function syncBodyModalOpen() {
+    const anyOpen = [
+      el.shortcutsModal,
+      el.unsavedModal,
+      el.confirmModal,
+      el.mobilePlayerSheet,
+      el.lyricsModal,
+    ].some((node) => node && !node.classList.contains("hidden"));
+    document.body.classList.toggle("modal-open", anyOpen);
+    document.documentElement.classList.toggle("modal-open", anyOpen);
+  }
+
   function setUnsavedModalOpen(open) {
     if (!el.unsavedModal) return;
     el.unsavedModal.classList.toggle("hidden", !open);
-    document.body.classList.toggle("modal-open", open);
+    syncBodyModalOpen();
     if (!open) pendingTabAfterUnsaved = null;
   }
 
@@ -691,10 +703,7 @@
   function closeConfirmModal(result = false) {
     if (!el.confirmModal) return;
     el.confirmModal.classList.add("hidden");
-    const hasOtherModal =
-      (el.shortcutsModal && !el.shortcutsModal.classList.contains("hidden")) ||
-      (el.unsavedModal && !el.unsavedModal.classList.contains("hidden"));
-    if (!hasOtherModal) document.body.classList.remove("modal-open");
+    syncBodyModalOpen();
     const resolver = pendingConfirmResolve;
     pendingConfirmResolve = null;
     if (resolver) resolver(Boolean(result));
@@ -716,7 +725,7 @@
     el.confirmOkBtn.classList.toggle("btn-danger-ghost", Boolean(danger));
     el.confirmOkBtn.classList.toggle("btn-primary", !danger);
     el.confirmModal.classList.remove("hidden");
-    document.body.classList.add("modal-open");
+    syncBodyModalOpen();
     el.confirmOkBtn.focus();
     return new Promise((resolve) => {
       pendingConfirmResolve = resolve;
@@ -1523,7 +1532,7 @@
     el.mobilePlayerSheet.style.borderRadius = "";
     el.mobilePlayerSheet.style.boxShadow = "";
     el.mobilePlayerSheet.classList.toggle("hidden", !open);
-    document.body.classList.toggle("modal-open", open);
+    syncBodyModalOpen();
     if (open) {
       el.mobilePlayerSheet.scrollTop = 0;
       if (typeof setSheetLyricsDetached === "function") setSheetLyricsDetached(false);
@@ -2999,7 +3008,7 @@
     const isHidden = el.shortcutsModal.classList.contains("hidden");
     const shouldShow = typeof force === "boolean" ? force : isHidden;
     el.shortcutsModal.classList.toggle("hidden", !shouldShow);
-    document.body.classList.toggle("modal-open", shouldShow);
+    syncBodyModalOpen();
     if (shouldShow) {
       el.shortcutsModal.scrollTop = 0;
     }
@@ -3633,11 +3642,7 @@
     if (!el.lyricsModal) return;
     el.lyricsModal.classList.toggle("hidden", !open);
     if (el.playerLyricsBtn) el.playerLyricsBtn.classList.toggle("is-active", open);
-    const hasOtherModal =
-      (el.shortcutsModal && !el.shortcutsModal.classList.contains("hidden")) ||
-      (el.unsavedModal && !el.unsavedModal.classList.contains("hidden")) ||
-      (el.confirmModal && !el.confirmModal.classList.contains("hidden"));
-    document.body.classList.toggle("modal-open", open || hasOtherModal);
+    syncBodyModalOpen();
     if (open) {
       setLyricsDetached(false);
       loadLyricsForCurrentTrack(false);
@@ -4079,6 +4084,9 @@
     if (window.innerWidth > 640) {
       if (el.mobilePlayerSheet && !el.mobilePlayerSheet.classList.contains("hidden")) {
         setMobileSheetOpen(false);
+      }
+      if (el.lyricsModal && !el.lyricsModal.classList.contains("hidden")) {
+        scheduleLyricsIdle();
       }
     } else if (typeof clearLyricsIdle === "function") {
       clearLyricsIdle();

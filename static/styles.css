@@ -2617,6 +2617,7 @@ body.has-sticky-player .toast-container {
 }
 
 /* Keyboard Shortcuts Modal (Ctrl + / or ?) */
+html.modal-open,
 body.modal-open {
   overflow: hidden;
 }
@@ -3739,11 +3740,7 @@ body.lyrics-idle .lyrics-stage-header {
     padding: 14px 18px;
   }
 
-  .lyrics-mobile-bar {
-  display: none;
-}
-
-.lyrics-mobile-close-btn {
+  .lyrics-mobile-close-btn {
     display: inline-flex;
   }
 
