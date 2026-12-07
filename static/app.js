@@ -633,6 +633,14 @@
     el.saveSettingsBtn.textContent = isSettingsDirty() ? "Save Settings •" : "Save Settings";
   }
 
+  const overlayStack = [];
+
+  function trackOverlayOpen(id, open) {
+    const idx = overlayStack.indexOf(id);
+    if (idx !== -1) overlayStack.splice(idx, 1);
+    if (open) overlayStack.push(id);
+  }
+
   function syncBodyModalOpen() {
     const anyOpen = [
       el.shortcutsModal,
@@ -648,6 +656,7 @@
   function setUnsavedModalOpen(open) {
     if (!el.unsavedModal) return;
     el.unsavedModal.classList.toggle("hidden", !open);
+    trackOverlayOpen("unsaved", open);
     syncBodyModalOpen();
     if (!open) pendingTabAfterUnsaved = null;
   }
@@ -703,6 +712,7 @@
   function closeConfirmModal(result = false) {
     if (!el.confirmModal) return;
     el.confirmModal.classList.add("hidden");
+    trackOverlayOpen("confirm", false);
     syncBodyModalOpen();
     const resolver = pendingConfirmResolve;
     pendingConfirmResolve = null;
@@ -725,6 +735,7 @@
     el.confirmOkBtn.classList.toggle("btn-danger-ghost", Boolean(danger));
     el.confirmOkBtn.classList.toggle("btn-primary", !danger);
     el.confirmModal.classList.remove("hidden");
+    trackOverlayOpen("confirm", true);
     syncBodyModalOpen();
     el.confirmOkBtn.focus();
     return new Promise((resolve) => {
@@ -1532,6 +1543,7 @@
     el.mobilePlayerSheet.style.borderRadius = "";
     el.mobilePlayerSheet.style.boxShadow = "";
     el.mobilePlayerSheet.classList.toggle("hidden", !open);
+    trackOverlayOpen("sheet", open);
     syncBodyModalOpen();
     if (open) {
       el.mobilePlayerSheet.scrollTop = 0;
@@ -3008,6 +3020,7 @@
     const isHidden = el.shortcutsModal.classList.contains("hidden");
     const shouldShow = typeof force === "boolean" ? force : isHidden;
     el.shortcutsModal.classList.toggle("hidden", !shouldShow);
+    trackOverlayOpen("shortcuts", shouldShow);
     syncBodyModalOpen();
     if (shouldShow) {
       el.shortcutsModal.scrollTop = 0;
@@ -3642,6 +3655,7 @@
     if (!el.lyricsModal) return;
     el.lyricsModal.classList.toggle("hidden", !open);
     if (el.playerLyricsBtn) el.playerLyricsBtn.classList.toggle("is-active", open);
+    trackOverlayOpen("lyrics", open);
     syncBodyModalOpen();
     if (open) {
       setLyricsDetached(false);
@@ -3893,17 +3907,30 @@
         target.isContentEditable);
 
     if (event.key === "Escape") {
-      if (el.confirmModal && !el.confirmModal.classList.contains("hidden")) {
-        closeConfirmModal(false);
-      } else if (el.lyricsModal && !el.lyricsModal.classList.contains("hidden")) {
-        setLyricsModalOpen(false);
-      } else if (el.unsavedModal && !el.unsavedModal.classList.contains("hidden")) {
-        setUnsavedModalOpen(false);
-      } else if (el.mobilePlayerSheet && !el.mobilePlayerSheet.classList.contains("hidden")) {
-        setMobileSheetOpen(false);
-      } else if (el.shortcutsModal && !el.shortcutsModal.classList.contains("hidden")) {
-        toggleShortcutsModal(false);
-      } else if (!el.viewSettings.classList.contains("hidden")) {
+      const closeById = {
+        confirm: () => closeConfirmModal(false),
+        unsaved: () => setUnsavedModalOpen(false),
+        shortcuts: () => toggleShortcutsModal(false),
+        lyrics: () => setLyricsModalOpen(false),
+        sheet: () => setMobileSheetOpen(false),
+      };
+      const nodeById = {
+        confirm: el.confirmModal,
+        unsaved: el.unsavedModal,
+        shortcuts: el.shortcutsModal,
+        lyrics: el.lyricsModal,
+        sheet: el.mobilePlayerSheet,
+      };
+      while (overlayStack.length > 0) {
+        const topId = overlayStack[overlayStack.length - 1];
+        const node = nodeById[topId];
+        if (node && !node.classList.contains("hidden")) {
+          closeById[topId]();
+          return;
+        }
+        overlayStack.pop();
+      }
+      if (!el.viewSettings.classList.contains("hidden")) {
         switchTab("convert");
       } else if (!el.searchWrap.classList.contains("hidden")) {
         hideSearchResults();
