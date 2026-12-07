@@ -145,7 +145,8 @@
   color: #8f8f9e;
 }
 
-[data-theme="dark"] .btn-secondary {
+[data-theme="dark"] .btn-secondary,
+[data-theme="dark"] .toggle-chip {
   border-color: #3f3f4a;
 }
 
