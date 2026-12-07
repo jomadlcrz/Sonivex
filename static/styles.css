@@ -133,7 +133,7 @@
 [data-theme="dark"] .rename-input,
 [data-theme="dark"] .search-results-header {
   background-color: #16161a;
-  border-color: #636373;
+  border-color: #3f3f4a;
 }
 
 [data-theme="dark"] .url-input::placeholder,
@@ -146,7 +146,7 @@
 }
 
 [data-theme="dark"] .btn-secondary {
-  border-color: #4b4b57;
+  border-color: #3f3f4a;
 }
 
 [data-theme="dark"] .banner-action-btn {
@@ -608,7 +608,7 @@ body {
   font-size: 13.5px;
   color: var(--ink-primary);
   background-color: var(--bg-white);
-  border: 1px solid #8b95a5;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   outline: none;
 }
@@ -659,7 +659,7 @@ body {
   font-size: 13.5px;
   color: var(--ink-primary);
   background-color: var(--bg-white);
-  border: 1px solid #8b95a5;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   outline: none;
 }
@@ -804,7 +804,7 @@ body {
   font-size: 13.5px;
   color: var(--ink-primary);
   background-color: var(--bg-white);
-  border: 1px solid #8b95a5;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   outline: none;
 }
@@ -1022,7 +1022,7 @@ body {
   font-size: 15.5px;
   color: var(--ink-primary);
   background-color: var(--bg-white);
-  border: 1px solid #8b95a5;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   outline: none;
   transition: border-color 0.15s ease;
@@ -1786,7 +1786,7 @@ body {
   font-size: 13.5px;
   color: var(--ink-primary);
   background-color: var(--bg-white);
-  border: 1px solid #8b95a5;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   outline: none;
 }
