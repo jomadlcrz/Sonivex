@@ -2727,7 +2727,7 @@ body.modal-open {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 
 .lyrics-body {
@@ -2847,7 +2847,7 @@ body.modal-open {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.shortcuts-modal-header > div {
+.shortcuts-modal-header > div:first-child {
   min-width: 0;
   flex: 1 1 auto;
 }
