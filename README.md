@@ -1,6 +1,17 @@
-# Sonivex Local — YouTube to Audio + AI DJ
+# Sonivex — Local YouTube to Audio + AI DJ
 
-A fast, local YouTube-to-MP3 / M4A / WAV web app built with Python, FastAPI, `yt-dlp`, and FFmpeg, featuring a 2-column desktop workspace, sticky mini-player, and an agentic **AI DJ** assistant.
+[![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](./LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Local--First-009688.svg)](https://fastapi.tiangolo.com/)
+[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)](./docker-compose.yml)
+
+A fast, self-hosted YouTube-to-MP3 / M4A / WAV web app built with Python, FastAPI, `yt-dlp`, FFmpeg, and `faster-whisper` — featuring **AI-aligned synced lyrics**, **SponsorBlock intro trimming**, an agentic **AI DJ** assistant, one-click verified **USB sync**, and a responsive Dark/Light player UI.
+
+![Sonivex Dark Mode Desktop Workspace](docs/screenshots/desktop-dark.png)
+
+| Full-Stage Synced Lyrics (Desktop) | Mobile Now Playing Sheet & Lyrics |
+| :---: | :---: |
+| ![Sonivex Full-Stage Synced Lyrics](docs/screenshots/lyrics-stage.png) | <img src="docs/screenshots/mobile-sheet.png" width="240" alt="Sonivex Mobile Now Playing Sheet" /> |
 
 ## Features
 - **Search, Preview, or Paste**:
@@ -52,21 +63,29 @@ python -m venv .venv
 
 ## Quick Start
 
-### Option 1: Silent launcher (recommended on Windows)
+### Option 1: Docker (Linux / macOS / Windows — Self-Hosted)
+```bash
+git clone https://github.com/jomadlcrz/Sonivex.git
+cd Sonivex
+docker compose up -d
+```
+Then open [http://localhost:8000](http://localhost:8000). Audio files persist in `./downloads` and settings persist in `./config/settings.json`.
+
+### Option 2: Silent launcher (recommended on Windows)
 Double-click `start_silent.vbs` to launch the server in the background (no console window) and open `http://127.0.0.1:8000`.
 - Run `create_shortcut.bat` once to add a **Sonivex Local** shortcut to your Desktop.
 - To stop the background server, click **Settings → Stop Server** in the web UI.
 
-### Option 2: Console launcher (Windows)
+### Option 3: Console launcher (Windows)
 Double-click `start.bat` to start the server in a terminal window and open `http://127.0.0.1:8000`.
 
-### Option 3: Terminal
+### Option 4: Terminal (Any OS)
 ```powershell
 .\.venv\Scripts\python.exe app.py
 ```
 Then open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
-### Option 4: CLI only
+### Option 5: CLI only
 ```powershell
 .\.venv\Scripts\python.exe yt_to_mp3.py "https://www.youtube.com/watch?v=..."
 ```
@@ -79,6 +98,15 @@ Then open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 - `static/` — Responsive Light/Dark WCAG 2.1 AA frontend (`index.html`, `styles.css`, `app.js`)
 - `start_silent.vbs` / `start.bat` / `create_shortcut.bat` — Windows launchers and Desktop shortcut helper
 - `requirements.txt` — Core Python dependencies (`fastapi`, `uvicorn`, `yt-dlp`, `imageio-ffmpeg`, `mutagen`; optional `faster-whisper` for local AI lyrics alignment)
+
+- `Dockerfile` / `docker-compose.yml` — One-command containerized deployment with full FFmpeg + `ffprobe`
+- `LICENSE` — MIT License
+
+## Disclaimer
+Sonivex is intended strictly for personal, offline archiving of audio you have the right or permission to download. Please respect YouTube's Terms of Service and copyright laws in your region.
+
+## License
+Released under the [MIT License](./LICENSE).
 
 ---
 Built by [Jomz](https://github.com/jomadlcrz)

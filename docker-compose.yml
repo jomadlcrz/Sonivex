@@ -1,0 +1,18 @@
+services:
+  sonivex:
+    build: .
+    container_name: sonivex
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./downloads:/data/downloads
+      - ./config:/data/config
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - SONIVEX_RELOAD=0
+      - SONIVEX_DOWNLOADS_DIR=/data/downloads
+      - SONIVEX_SETTINGS_PATH=/data/config/settings.json
+      # Optional: choose faster-whisper model size if installed (tiny, base, small)
+      # - SONIVEX_WHISPER_MODEL=tiny

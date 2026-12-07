@@ -63,9 +63,10 @@ from yt_to_mp3 import (
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
-DEFAULT_DOWNLOADS_DIR = BASE_DIR / "downloads"
+DEFAULT_DOWNLOADS_DIR = Path(os.environ.get("SONIVEX_DOWNLOADS_DIR", str(BASE_DIR / "downloads")))
 DEFAULT_BACKUP_DIR = Path.home() / "Music" / "Sonivex Backup"
-SETTINGS_FILE = BASE_DIR / "settings.json"
+SETTINGS_FILE = Path(os.environ.get("SONIVEX_SETTINGS_PATH", str(BASE_DIR / "settings.json")))
+SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
 DEFAULT_DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 MIME_BY_EXT = {

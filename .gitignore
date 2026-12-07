@@ -1,5 +1,6 @@
 # Private local config (paths & AI API key)
 settings.json
+config/
 
 # Python bytecode & virtual environments
 __pycache__/

@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.py[cod]
+downloads
+config
+settings.json
+.sonivex_*
+.playwright-cli
+docs
+start.bat
+start_silent.vbs
+create_shortcut.bat
