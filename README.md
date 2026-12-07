@@ -25,10 +25,10 @@ A fast, local YouTube-to-MP3 / M4A / WAV web app built with Python, FastAPI, `yt
 - **Saved Audio Library, 3-Zone Player & Synced Lyrics**:
   - Recursive subfolder browsing with folder filter pills (`All`, `Root`, genre subfolders), live search, **`Newest` / `A–Z`** sort, live free disk space indicator, inline 2-row rename, **Select Mode** (bulk **Move**, **ZIP**, **Delete**), `.zip` download, and **Open Folder**.
   - Compact 3-zone desktop player bar (Cover + Title · Transport + Scrubber · Lyrics + inline Volume + Close) with **Shuffle**, **Repeat**, **Remember Last Played Track**, and **Media Session** lock-screen controls on mobile LAN.
-  - **Synced Lyrics (LRCLIB + Local AI Audio Alignment)**: 60fps auto-scrolling lyrics with tap-any-line-to-seek, floating **`Sync`** pill when manually scrolled, offline `.sonivex_lyrics/` cache, live search-preview lyrics, full-stage desktop view with 3s auto-hide immersive mode, and inline + full-screen mobile sheet lyrics.
+  - **Synced Lyrics (LRCLIB + SponsorBlock + Local AI Audio Alignment)**: 60fps auto-scrolling lyrics with tap-any-line-to-seek, floating **`Sync`** pill when manually scrolled, offline `.sonivex_lyrics/` cache, instant YouTube preview lyrics with SponsorBlock intro-offset + background AI stream alignment (including language-agnostic vocal-onset alignment for Tagalog/OPM and non-English tracks), full-stage desktop view with 3s auto-hide immersive mode, and inline + full-screen mobile sheet lyrics.
 - **Fully Dynamic & Accessible UI (WCAG 2.1 AA)**:
   - Live SSE updates (`/api/live/events`) for Saved Audio folder changes, USB plug/unplug, `settings.json` sync, CSS hot-swap, and auto-reload.
-  - **Dark & Light Mode** (0 WCAG 2.1 AA contrast violations), unsaved-changes guard & styled confirmation modals, **Browser Cookies**, one-click **Update yt-dlp**, draggable **Send to Sonivex** bookmarklet, and **Keyboard Shortcuts** (`/` search, `Space` play/pause, `Shift+←/→` prev/next, `L` lyrics, `Ctrl+/` shortcuts, `Esc` close).
+  - **Dark & Light Mode** (consistent 3-tier border hierarchy), unsaved-changes guard & styled confirmation modals with LIFO `Esc` + dynamic `z-index` stacking, responsive breakpoint auto-cleanup, **Browser Cookies**, one-click **Update yt-dlp**, draggable **Send to Sonivex** bookmarklet, and **Keyboard Shortcuts** (`/` search, `Space` play/pause, `Shift+←/→` prev/next, `L` lyrics, `Ctrl+/` shortcuts, `Esc` LIFO close).
 
 ## Setup on a New PC
 
