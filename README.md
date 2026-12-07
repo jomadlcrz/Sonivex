@@ -13,20 +13,22 @@ A fast, local YouTube-to-MP3 / M4A / WAV web app built with Python, FastAPI, `yt
   - Queue multiple links back-to-back with live SSE progress, speed, ETA, stage badges, one-click **Retry** on failed jobs, toast notifications, and live browser tab progress.
 - **Formats, Quality & Audio Processing**:
   - Output `MP3`, `M4A`, or `WAV` with selectable bitrate (`128` / `192` / `256` / `320` kbps).
-  - **Start / End Trim** (`SS`, `MM:SS`, `HH:MM:SS`).
-  - **Cover Art & Metadata** embedding.
-  - **Normalize volume** (FFmpeg `loudnorm` to `-14 LUFS`, `-1.5 dBTP`).
+  - **Visual Start / End Trim** dual-handle slider with instant **Preview Clip** (`SS`, `MM:SS`, `HH:MM:SS`).
+  - **Cover Art & Metadata** embedding + automatic sidecar cover cache (`.sonivex_covers/`).
+  - **Normalize volume** (FFmpeg `loudnorm` to `-14 LUFS`, `-1.5 dBTP`) and **Fix & Normalize Library** (batch re-encode to `44.1 kHz`, `ID3v2.3`, `-14 LUFS`, skips already-normalized tracks, with live progress & **Cancel**).
   - **SponsorBlock (music)** to automatically cut non-music intros/outros/talking.
-- **Smart Duplicate Skipping & USB Safeguards**:
-  - Skips duplicates by both YouTube video ID archive (`.sonivex_archive.txt`) and fuzzy filename matching (ignoring word order, punctuation, and tags like `lyrics` / `HD`, while keeping `Live`, `Remix`, `Acoustic`, and `Cover` variants separate).
-  - Local-temp staging + `os.fsync` post-write verification when saving to removable USB drives.
+- **Smart Duplicate Skipping & One-Click USB Sync**:
+  - Skips duplicates by YouTube video ID archive (`.sonivex_archive.txt`, automatically pruned when tracks are deleted) and word-accurate filename matching (handles `4K`/`HD`/`Remastered` combos while keeping `Live`, `Remix`, `Acoustic`, `Cover`, `Session`, `Acapella`, and `Vol 1/2` variants separate), plus **Download Anyway** override on skipped jobs.
+  - **One-Click USB Sync & Safely Eject** with live plug/unplug detection, live diff preview (new tracks + bytes ready to sync), free-space pre-check, local-temp staging, and `os.fsync` zero-byte verification.
   - Automatic **Corrupted** file detection, filter, and **Delete All Corrupted** bulk cleanup.
   - **Clean filenames** and **DVD-safe filenames** (plain ASCII, ≤ 64 chars) for older DVD/car players.
-- **Saved Audio Library & Sticky Mini-Player**:
-  - Recursive subfolder browsing with folder filter pills (`All`, `Root`, genre subfolders), live search, **`Newest` / `A–Z`** sort, live free disk space indicator, inline rename, `.zip` download, and **Open Folder**.
-  - Sticky bottom mini-player with **Prev / Next** and **auto-play next** (works for both Saved Audio and Search Previews).
-- **Power-user Extras**:
-  - **Dark Mode** toggle, **Browser Cookies** (`Chrome` / `Edge` / `Firefox` / `Brave`), one-click **Update yt-dlp**, draggable **Send to Sonivex** browser bookmarklet, and **Keyboard Shortcuts** (`/` search, `Space` play/pause, `Shift+←/→` prev/next, `Esc` close).
+- **Saved Audio Library, 3-Zone Player & Synced Lyrics**:
+  - Recursive subfolder browsing with folder filter pills (`All`, `Root`, genre subfolders), live search, **`Newest` / `A–Z`** sort, live free disk space indicator, inline 2-row rename, **Select Mode** (bulk **Move**, **ZIP**, **Delete**), `.zip` download, and **Open Folder**.
+  - Compact 3-zone desktop player bar (Cover + Title · Transport + Scrubber · Lyrics + inline Volume + Close) with **Shuffle**, **Repeat**, **Remember Last Played Track**, and **Media Session** lock-screen controls on mobile LAN.
+  - **Synced Lyrics (LRCLIB + Local AI Audio Alignment)**: 60fps auto-scrolling lyrics with tap-any-line-to-seek, floating **`Sync`** pill when manually scrolled, offline `.sonivex_lyrics/` cache, live search-preview lyrics, full-stage desktop view with 3s auto-hide immersive mode, and inline + full-screen mobile sheet lyrics.
+- **Fully Dynamic & Accessible UI (WCAG 2.1 AA)**:
+  - Live SSE updates (`/api/live/events`) for Saved Audio folder changes, USB plug/unplug, `settings.json` sync, CSS hot-swap, and auto-reload.
+  - **Dark & Light Mode** (0 WCAG 2.1 AA contrast violations), unsaved-changes guard & styled confirmation modals, **Browser Cookies**, one-click **Update yt-dlp**, draggable **Send to Sonivex** bookmarklet, and **Keyboard Shortcuts** (`/` search, `Space` play/pause, `Shift+←/→` prev/next, `L` lyrics, `Ctrl+/` shortcuts, `Esc` close).
 
 ## Setup on a New PC
 
@@ -70,9 +72,13 @@ Then open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 ```
 
 ## Project Files
-- `app.py` — FastAPI server, background queue worker, SSE stream, audio preview proxy, settings, AI DJ route, and recursive library APIs
-- `yt_to_mp3.py` — Core `yt-dlp` + FFmpeg converter, search, preview, stream resolver, SponsorBlock, `loudnorm` normalization, DVD-safe cleanup, fuzzy duplicate matcher, and USB staging verification
+- `app.py` — FastAPI server, background queue worker, live SSE streams (`/api/queue/events`, `/api/live/events`), audio preview proxy, synced lyrics API, settings, AI DJ route, USB sync/diff/eject, and bulk library APIs
+- `yt_to_mp3.py` — Core `yt-dlp` + FFmpeg converter, search, preview, stream resolver, SponsorBlock, `loudnorm` normalization, DVD-safe cleanup, duplicate matcher, archive pruning, and USB sync/eject helpers
+- `lyrics_aligner.py` — Local `faster-whisper` audio-to-lyrics forced alignment engine (optional; gracefully falls back to LRCLIB if not installed)
 - `ai_agent.py` — Agentic AI DJ tool-calling engine (Google Gemini API & local Ollama)
-- `static/` — Sonivex-inspired 2-column frontend (`index.html`, `styles.css`, `app.js`)
+- `static/` — Responsive Light/Dark WCAG 2.1 AA frontend (`index.html`, `styles.css`, `app.js`)
 - `start_silent.vbs` / `start.bat` / `create_shortcut.bat` — Windows launchers and Desktop shortcut helper
-- `requirements.txt` — Python dependencies (`fastapi`, `uvicorn`, `yt-dlp`, `imageio-ffmpeg`, `mutagen`)
+- `requirements.txt` — Core Python dependencies (`fastapi`, `uvicorn`, `yt-dlp`, `imageio-ffmpeg`, `mutagen`; optional `faster-whisper` for local AI lyrics alignment)
+
+---
+Built by [Jomz](https://github.com/jomadlcrz)
