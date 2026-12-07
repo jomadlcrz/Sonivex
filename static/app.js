@@ -634,11 +634,32 @@
   }
 
   const overlayStack = [];
+  let topModalZ = 1320;
+
+  function getOverlayNodeById(id) {
+    if (id === "confirm") return el.confirmModal;
+    if (id === "unsaved") return el.unsavedModal;
+    if (id === "shortcuts") return el.shortcutsModal;
+    if (id === "lyrics") return el.lyricsModal;
+    if (id === "sheet") return el.mobilePlayerSheet;
+    return null;
+  }
 
   function trackOverlayOpen(id, open) {
     const idx = overlayStack.indexOf(id);
     if (idx !== -1) overlayStack.splice(idx, 1);
-    if (open) overlayStack.push(id);
+    const node = getOverlayNodeById(id);
+    const isDynamicModal = id === "confirm" || id === "unsaved" || id === "shortcuts";
+    if (open) {
+      overlayStack.push(id);
+      if (isDynamicModal && node) {
+        topModalZ += 1;
+        node.style.zIndex = String(topModalZ);
+      }
+    } else if (isDynamicModal && node) {
+      node.style.zIndex = "";
+      if (overlayStack.length === 0) topModalZ = 1320;
+    }
   }
 
   function syncBodyModalOpen() {
