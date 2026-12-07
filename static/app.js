@@ -151,6 +151,12 @@
     sheetLyricsCard: document.getElementById("sheet-lyrics-card"),
     sheetLyricsBody: document.getElementById("sheet-lyrics-body"),
     sheetLyricsSyncPill: document.getElementById("sheet-lyrics-sync-pill"),
+    sheetLyricsExpandBtn: document.getElementById("sheet-lyrics-expand-btn"),
+    lyricsMobileCloseBtn: document.getElementById("lyrics-mobile-close-btn"),
+    lyricsMobilePlayBtn: document.getElementById("lyrics-mobile-play-btn"),
+    lyricsMobileSeek: document.getElementById("lyrics-mobile-seek"),
+    lyricsMobileCurrentTime: document.getElementById("lyrics-mobile-current-time"),
+    lyricsMobileDuration: document.getElementById("lyrics-mobile-duration"),
     lyricsModal: document.getElementById("lyrics-modal"),
     lyricsModalTitle: document.getElementById("lyrics-modal-title"),
     lyricsModalSub: document.getElementById("lyrics-modal-sub"),
@@ -1831,11 +1837,36 @@
       el.sheetSeek.value = String(pct);
       el.sheetSeek.style.setProperty("--seek-pct", `${pct}%`);
     }
+    if (el.lyricsMobileCurrentTime) el.lyricsMobileCurrentTime.textContent = curLabel;
+    if (el.lyricsMobileDuration) el.lyricsMobileDuration.textContent = durLabel;
+    if (el.lyricsMobileSeek) {
+      el.lyricsMobileSeek.value = String(pct);
+      el.lyricsMobileSeek.style.setProperty("--seek-pct", `${pct}%`);
+    }
     if (el.sheetPlayBtn) {
       el.sheetPlayBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
       el.sheetPlayBtn.innerHTML = isPlaying
         ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
         : '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
+    }
+    if (el.lyricsMobileSeek) {
+    el.lyricsMobileSeek.addEventListener("input", () => {
+      const pct = Number(el.lyricsMobileSeek.value) || 0;
+      el.lyricsMobileSeek.style.setProperty("--seek-pct", `${pct}%`);
+      const dur = Number.isFinite(el.libraryAudio.duration) ? el.libraryAudio.duration : 0;
+      if (dur > 0) {
+        const nextSec = (pct / 100) * dur;
+        el.libraryAudio.currentTime = nextSec;
+        if (el.lyricsMobileCurrentTime) el.lyricsMobileCurrentTime.textContent = formatDuration(nextSec) || "0:00";
+      }
+      syncActiveLyricLine(true);
+    });
+  }
+  if (el.lyricsMobilePlayBtn) {
+      el.lyricsMobilePlayBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+      el.lyricsMobilePlayBtn.innerHTML = isPlaying
+        ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
+        : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>';
     }
     if (el.playerMuteBtn) {
       const muted = audio.muted || audio.volume === 0;
@@ -3784,6 +3815,40 @@
     el.playerLyricsBtn.addEventListener("click", () => {
       const isOpen = el.lyricsModal && !el.lyricsModal.classList.contains("hidden");
       setLyricsModalOpen(!isOpen);
+    });
+  }
+  if (el.sheetLyricsExpandBtn) {
+    el.sheetLyricsExpandBtn.addEventListener("click", () => {
+      setLyricsModalOpen(true);
+    });
+  }
+  if (el.lyricsMobileCloseBtn) {
+    el.lyricsMobileCloseBtn.addEventListener("click", () => {
+      setLyricsModalOpen(false);
+    });
+  }
+  if (el.lyricsMobileSeek) {
+    el.lyricsMobileSeek.addEventListener("input", () => {
+      const pct = Number(el.lyricsMobileSeek.value) || 0;
+      el.lyricsMobileSeek.style.setProperty("--seek-pct", `${pct}%`);
+      const dur = Number.isFinite(el.libraryAudio.duration) ? el.libraryAudio.duration : 0;
+      if (dur > 0) {
+        const nextSec = (pct / 100) * dur;
+        el.libraryAudio.currentTime = nextSec;
+        if (el.lyricsMobileCurrentTime) el.lyricsMobileCurrentTime.textContent = formatDuration(nextSec) || "0:00";
+      }
+      syncActiveLyricLine(true);
+    });
+  }
+  if (el.lyricsMobilePlayBtn) {
+    el.lyricsMobilePlayBtn.addEventListener("click", () => {
+      if (!el.libraryAudio) return;
+      if (el.libraryAudio.paused || el.libraryAudio.ended) {
+        if (el.libraryAudio.ended) el.libraryAudio.currentTime = 0;
+        el.libraryAudio.play().catch(() => {});
+      } else {
+        el.libraryAudio.pause();
+      }
     });
   }
   if (el.sheetLyricsRefresh) {

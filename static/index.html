@@ -829,6 +829,9 @@
         <section id="sheet-lyrics-card" class="sheet-lyrics-card" aria-label="Lyrics">
           <div class="sheet-lyrics-header">
             <span class="sheet-lyrics-heading">Lyrics</span>
+            <button type="button" id="sheet-lyrics-expand-btn" class="icon-btn sheet-lyrics-expand-btn" title="Full-screen lyrics" aria-label="Expand lyrics to full screen">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            </button>
           </div>
           <div id="sheet-lyrics-body" class="sheet-lyrics-body">
             <p class="lyrics-status">Searching lyrics...</p>
@@ -956,6 +959,9 @@
           <h2 id="lyrics-modal-title" class="lyrics-stage-title">Lyrics</h2>
           <p id="lyrics-modal-sub" class="shortcuts-modal-sub hidden"></p>
         </div>
+        <button type="button" id="lyrics-mobile-close-btn" class="icon-btn lyrics-mobile-close-btn" aria-label="Exit full-screen lyrics" title="Back to player">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
       </div>
       <div class="container lyrics-stage-inner">
         <div id="lyrics-body" class="lyrics-body lyrics-stage-body">
@@ -966,6 +972,27 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="9" y1="6" x2="9" y2="18"/><line x1="14" y1="9" x2="14" y2="15"/><line x1="19" y1="4" x2="19" y2="20"/></svg>
         <span>Sync</span>
       </button>
+      <div id="lyrics-mobile-bar" class="lyrics-mobile-bar">
+        <div class="lyrics-mobile-scrubber">
+          <input
+            id="lyrics-mobile-seek"
+            type="range"
+            class="player-seek sheet-seek"
+            min="0"
+            max="100"
+            step="0.1"
+            value="0"
+            aria-label="Seek audio position"
+          />
+          <div class="mobile-sheet-times">
+            <span id="lyrics-mobile-current-time" class="player-time">0:00</span>
+            <span id="lyrics-mobile-duration" class="player-time">0:00</span>
+          </div>
+        </div>
+        <button type="button" id="lyrics-mobile-play-btn" class="player-play-btn lyrics-mobile-play-btn" title="Play / Pause" aria-label="Play or pause">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+        </button>
+      </div>
     </div>
 
     <!-- Live Toast Notifications -->
