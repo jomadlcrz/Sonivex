@@ -161,21 +161,34 @@ def _align_lines_to_words(
     return aligned
 
 
-def _decode_audio_16k_mono(audio_path: Path, start_seconds: float = 0.0, max_seconds: int = 0) -> Any:
-    """Decode audio file (optionally a slice) to 16 kHz mono float32 numpy array via FFmpeg."""
+def _decode_audio_16k_mono(
+    audio_source: Path | str,
+    start_seconds: float = 0.0,
+    max_seconds: int = 0,
+    http_headers: dict[str, str] | None = None,
+) -> Any:
+    """Decode local audio file or HTTP audio stream slice to 16 kHz mono float32 numpy array via FFmpeg."""
     import numpy as np
 
     ffmpeg = get_ffmpeg_path() or "ffmpeg"
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    src_str = str(audio_source)
+    is_http = src_str.startswith(("http://", "https://"))
     cmd = [
         ffmpeg,
         "-nostdin",
         "-threads",
         "0",
     ]
+    if is_http:
+        cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2"])
+        if http_headers:
+            hdr_lines = "".join(f"{k}: {v}\r\n" for k, v in http_headers.items() if k and v)
+            if hdr_lines:
+                cmd.extend(["-headers", hdr_lines])
     if start_seconds > 0:
         cmd.extend(["-ss", f"{start_seconds:.2f}"])
-    cmd.extend(["-i", str(audio_path)])
+    cmd.extend(["-i", src_str])
     if max_seconds > 0:
         cmd.extend(["-t", str(max_seconds)])
     cmd.extend([
@@ -194,6 +207,7 @@ def _decode_audio_16k_mono(audio_path: Path, start_seconds: float = 0.0, max_sec
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         creationflags=creationflags,
+        timeout=45 if is_http else 120,
         check=True,
     )
     return np.frombuffer(proc.stdout, dtype=np.float32).copy()
@@ -248,11 +262,12 @@ def _estimate_vocal_offset(
 
 
 def align_lyrics_to_audio(
-    audio_path: Path,
+    audio_path: Path | str,
     lyric_lines: list[dict[str, Any]] | None = None,
     plain_lyrics: str = "",
+    http_headers: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Align lyrics to actual MP3 vocal timing.
+    """Align lyrics to actual MP3 or HTTP audio stream vocal timing.
 
     - If LRCLIB already provides synced lines: seeks to 20s before the first vocal line
       and scans a 65s vocal window (~3-5s on CPU) to measure the exact vocal offset
@@ -267,10 +282,15 @@ def align_lyrics_to_audio(
             (float(item["time"]) for item in lyric_lines if len(_norm_tokens(str(item.get("text") or ""))) >= 2),
             float(lyric_lines[0]["time"]),
         )
-        seek_start = max(0.0, first_vocal_t - 20.0)
-        scan_secs = 65
+        seek_start = max(0.0, first_vocal_t - 12.0)
+        scan_secs = 36
 
-    audio_pcm = _decode_audio_16k_mono(audio_path, start_seconds=seek_start, max_seconds=scan_secs)
+    audio_pcm = _decode_audio_16k_mono(
+        audio_path,
+        start_seconds=seek_start,
+        max_seconds=scan_secs,
+        http_headers=http_headers,
+    )
 
     with _MODEL_LOCK:
         model = _get_model()
@@ -284,10 +304,19 @@ def align_lyrics_to_audio(
 
         words: list[tuple[float, float, str]] = []
         fallback_segments: list[dict[str, Any]] = []
+        first_vocal_seg_start: float | None = None
         for seg in segments:
             seg_text = (seg.text or "").strip()
+            seg_start = round(float(seg.start) + seek_start, 2)
+            no_speech = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
             if seg_text:
-                fallback_segments.append({"time": round(float(seg.start) + seek_start, 2), "text": seg_text})
+                fallback_segments.append({"time": seg_start, "text": seg_text})
+                if (
+                    first_vocal_seg_start is None
+                    and no_speech < 0.72
+                    and len(_norm_tokens(seg_text)) >= 2
+                ):
+                    first_vocal_seg_start = seg_start
             for w in seg.words or []:
                 for tok in _norm_tokens(w.word or ""):
                     words.append((float(w.start) + seek_start, float(w.end) + seek_start, tok))
@@ -301,6 +330,15 @@ def align_lyrics_to_audio(
             if str(item.get("text") or "").strip()
         ]
         delta = _estimate_vocal_offset(clean_lines, words, seek_start, seek_start + float(scan_secs))
+        # Language-agnostic vocal-onset fallback (helps Tagalog / non-English singing when word matching finds no delta)
+        if delta is None and first_vocal_seg_start is not None and clean_lines:
+            first_lrc_t = next(
+                (float(item["time"]) for item in clean_lines if len(_norm_tokens(item["text"])) >= 2),
+                float(clean_lines[0]["time"]),
+            )
+            onset_delta = round(first_vocal_seg_start - first_lrc_t, 2)
+            if 0.4 <= abs(onset_delta) <= 12.0:
+                delta = onset_delta
         if delta is not None and abs(delta) >= 0.15:
             return [
                 {"time": round(max(0.0, item["time"] + delta), 2), "text": item["text"]}

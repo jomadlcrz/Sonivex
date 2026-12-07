@@ -1903,28 +1903,140 @@ def _fetch_lyrics_for_file(path: Path, force_refresh: bool = False) -> dict[str,
 
 
 _stream_lyrics_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_stream_lyrics_lock = threading.Lock()
+_stream_align_inflight: set[str] = set()
+_YT_ID_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})")
+
+
+def _fetch_sponsorblock_music_offsets(youtube_url: str) -> tuple[float, float]:
+    """Return (intro_offset_sec, total_nonmusic_sec) from SponsorBlock music_offtopic segments.
+
+    Instant (~0.2s) and language-agnostic — aligns YouTube music videos with long non-music intros
+    (Tagalog, OPM, K-Pop, English, etc.) to match Saved Audio's SponsorBlock-trimmed timing.
+    """
+    m = _YT_ID_RE.search(youtube_url or "")
+    if not m:
+        return (0.0, 0.0)
+    vid = m.group(1)
+    sb_url = f"https://sponsor.ajay.app/api/skipSegments?videoID={vid}&category=music_offtopic"
+    try:
+        req = urllib.request.Request(sb_url, headers={"User-Agent": "SonivexLocal/1.0"})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return (0.0, 0.0)
+    if not isinstance(raw, list):
+        return (0.0, 0.0)
+
+    segs: list[tuple[float, float]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        seg = item.get("segment")
+        if isinstance(seg, list) and len(seg) == 2:
+            try:
+                s, e = float(seg[0]), float(seg[1])
+                if e > s:
+                    segs.append((s, e))
+            except (TypeError, ValueError):
+                continue
+    if not segs:
+        return (0.0, 0.0)
+
+    segs.sort(key=lambda x: x[0])
+    total_nonmusic = sum(e - s for s, e in segs)
+
+    # Walk contiguous leading non-music intro segments starting near 0:00
+    intro_end = 0.0
+    for s, e in segs:
+        if intro_end == 0.0:
+            if s <= 5.0:
+                intro_end = e
+            else:
+                break
+        elif s <= intro_end + 2.0:
+            intro_end = max(intro_end, e)
+        else:
+            break
+    return (round(intro_end, 2), round(total_nonmusic, 2))
+
+
+def _align_stream_lyrics_bg(cache_key: str, youtube_url: str, base_result: dict[str, Any]) -> None:
+    """Background worker: align LRCLIB lyrics to the live YouTube audio stream via FFmpeg + Whisper."""
+    try:
+        now = time.monotonic()
+        cached_stream: dict[str, Any] | None = None
+        with _stream_cache_lock:
+            entry = _stream_cache.get(youtube_url)
+            if entry and (now - entry[0]) < 600:
+                cached_stream = entry[1]
+        if cached_stream is None:
+            with _settings_lock:
+                browser = str(_settings.get("cookies_browser", ""))
+            cached_stream = get_audio_stream_info(youtube_url, cookies_browser=browser)
+            with _stream_cache_lock:
+                _stream_cache[youtube_url] = (time.monotonic(), cached_stream)
+
+        stream_url = str(cached_stream.get("stream_url") or "")
+        headers = dict(cached_stream.get("headers") or {})
+        if not stream_url:
+            return
+
+        aligned_lines = align_lyrics_to_audio(
+            stream_url,
+            lyric_lines=base_result.get("lines") or None,
+            plain_lyrics=str(base_result.get("plain") or ""),
+            http_headers=headers,
+        )
+        if aligned_lines:
+            updated = dict(base_result)
+            updated["found"] = True
+            updated["synced"] = True
+            updated["aligned"] = True
+            updated["aligning"] = False
+            updated["lines"] = aligned_lines
+            updated["source"] = "LRCLIB + AI"
+            with _stream_lyrics_lock:
+                _stream_lyrics_cache[cache_key] = (time.monotonic(), updated)
+    except Exception:
+        pass
+    finally:
+        with _stream_lyrics_lock:
+            _stream_align_inflight.discard(cache_key)
+            cur = _stream_lyrics_cache.get(cache_key)
+            if cur and cur[1].get("aligning"):
+                done_copy = dict(cur[1])
+                done_copy["aligning"] = False
+                _stream_lyrics_cache[cache_key] = (cur[0], done_copy)
 
 
 @app.get("/api/lyrics-query")
 def get_query_lyrics(
     title: str = Query(..., min_length=1, max_length=250),
     duration: int = Query(default=0, ge=0),
+    url: str = Query(default="", max_length=500),
     refresh: int = Query(default=0),
 ) -> dict[str, Any]:
-    """Fetch synced LRCLIB lyrics for a live YouTube preview stream (cached in memory)."""
+    """Fetch instant LRCLIB lyrics for a live YouTube preview and run AI stream alignment in the background."""
     clean_q = re.sub(r"^(?:Preview|Clip)\s*:\s*", "", title.strip(), flags=re.IGNORECASE).strip()
-    cache_key = f"{clean_q.lower()}|{duration}"
+    yt_url = url.strip() if (url and is_valid_youtube_url(url.strip())) else ""
+    cache_key = f"yt:{yt_url}" if yt_url else f"{clean_q.lower()}|{duration}"
     now = time.monotonic()
     if not refresh:
-        cached = _stream_lyrics_cache.get(cache_key)
+        with _stream_lyrics_lock:
+            cached = _stream_lyrics_cache.get(cache_key)
         if cached and (now - cached[0]) < 1800:
             return cached[1]
+
+    intro_offset, total_nonmusic = _fetch_sponsorblock_music_offsets(yt_url) if yt_url else (0.0, 0.0)
+    match_duration = max(0, duration - int(round(total_nonmusic))) if (duration > 0 and total_nonmusic > 0) else duration
 
     artist, track = _split_artist_title(clean_q)
     result: dict[str, Any] = {
         "found": False,
         "synced": False,
         "aligned": False,
+        "aligning": False,
         "lines": [],
         "plain": "",
         "artist": artist,
@@ -1935,8 +2047,8 @@ def get_query_lyrics(
     try:
         if artist and track:
             params: dict[str, Any] = {"artist_name": artist, "track_name": track}
-            if duration > 0:
-                params["duration"] = duration
+            if match_duration > 0:
+                params["duration"] = match_duration
             try:
                 hit = _lrclib_json("get", params)
             except urllib.error.HTTPError as exc:
@@ -1950,7 +2062,7 @@ def get_query_lyrics(
                     has_sync = 1 if item.get("syncedLyrics") else 0
                     has_plain = 1 if item.get("plainLyrics") else 0
                     d = float(item.get("duration") or 0)
-                    diff = abs(d - duration) if (duration > 0 and d > 0) else 0.0
+                    diff = abs(d - match_duration) if (match_duration > 0 and d > 0) else 0.0
                     return (has_sync * 2 + has_plain, -diff)
 
                 best = max(candidates, key=_score)
@@ -1964,6 +2076,12 @@ def get_query_lyrics(
         plain_raw = str(hit.get("plainLyrics") or "").strip()
         lines = _parse_lrc(synced_raw) if synced_raw else []
         if lines:
+            if intro_offset >= 0.5:
+                lines = [
+                    {"time": round(float(item["time"]) + intro_offset, 2), "text": item["text"]}
+                    for item in lines
+                ]
+                result["source"] = "LRCLIB + SponsorBlock"
             result["found"] = True
             result["synced"] = True
             result["lines"] = lines
@@ -1975,10 +2093,26 @@ def get_query_lyrics(
         result["artist"] = str(hit.get("artistName") or artist)
         result["title"] = str(hit.get("trackName") or track or clean_q)
 
-    _stream_lyrics_cache[cache_key] = (now, result)
-    if len(_stream_lyrics_cache) > 40:
-        oldest = min(_stream_lyrics_cache.items(), key=lambda kv: kv[1][0])[0]
-        _stream_lyrics_cache.pop(oldest, None)
+    should_align = bool(yt_url and result["found"] and is_aligner_available())
+    if should_align:
+        result["aligning"] = True
+
+    with _stream_lyrics_lock:
+        _stream_lyrics_cache[cache_key] = (now, result)
+        if len(_stream_lyrics_cache) > 40:
+            oldest = min(_stream_lyrics_cache.items(), key=lambda kv: kv[1][0])[0]
+            _stream_lyrics_cache.pop(oldest, None)
+        start_bg = should_align and cache_key not in _stream_align_inflight
+        if start_bg:
+            _stream_align_inflight.add(cache_key)
+
+    if start_bg:
+        threading.Thread(
+            target=_align_stream_lyrics_bg,
+            args=(cache_key, yt_url, dict(result)),
+            daemon=True,
+        ).start()
+
     return result
 
 
