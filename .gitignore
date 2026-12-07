@@ -1,0 +1,28 @@
+# Private local config (paths & AI API key)
+settings.json
+
+# Python bytecode & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Local downloads, caches & sidecars
+downloads/
+.sonivex_archive.txt
+.sonivex_archive_map.json
+.sonivex_covers/
+.sonivex_lyrics/
+
+# Environment & logs
+.env
+.env.*
+*.log
+
+# Tooling & OS files
+.playwright-cli/
+.vscode/
+.DS_Store
+Thumbs.db
