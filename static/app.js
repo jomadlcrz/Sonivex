@@ -150,7 +150,7 @@
     playerLyricsBtn: document.getElementById("player-lyrics-btn"),
     sheetLyricsCard: document.getElementById("sheet-lyrics-card"),
     sheetLyricsBody: document.getElementById("sheet-lyrics-body"),
-    sheetLyricsRefresh: document.getElementById("sheet-lyrics-refresh"),
+    sheetLyricsSyncPill: document.getElementById("sheet-lyrics-sync-pill"),
     lyricsModal: document.getElementById("lyrics-modal"),
     lyricsModalTitle: document.getElementById("lyrics-modal-title"),
     lyricsModalSub: document.getElementById("lyrics-modal-sub"),
@@ -1520,8 +1520,10 @@
     document.body.classList.toggle("modal-open", open);
     if (open) {
       el.mobilePlayerSheet.scrollTop = 0;
+      if (typeof setSheetLyricsDetached === "function") setSheetLyricsDetached(false);
       if (typeof loadLyricsForCurrentTrack === "function") loadLyricsForCurrentTrack(false);
     } else if (typeof isAnyLyricsSurfaceOpen === "function" && !isAnyLyricsSurfaceOpen()) {
+      if (typeof setSheetLyricsDetached === "function") setSheetLyricsDetached(false);
       if (typeof stopLyricsRaf === "function") stopLyricsRaf();
     }
   }
@@ -3455,6 +3457,7 @@
   let lyricsRafId = null;
   let userLyricsScrollUntil = 0;
   let lyricsManualDetached = false;
+  let sheetLyricsDetached = false;
   let lyricsIdleTimer = null;
 
   function setLyricsDetached(detached) {
@@ -3466,6 +3469,18 @@
         el.lyricsModal &&
         !el.lyricsModal.classList.contains("hidden");
       el.lyricsSyncPill.classList.toggle("hidden", !show);
+    }
+  }
+
+  function setSheetLyricsDetached(detached) {
+    sheetLyricsDetached = Boolean(detached);
+    if (el.sheetLyricsSyncPill) {
+      const show =
+        sheetLyricsDetached &&
+        currentLyricsLines.length > 0 &&
+        el.mobilePlayerSheet &&
+        !el.mobilePlayerSheet.classList.contains("hidden");
+      el.sheetLyricsSyncPill.classList.toggle("hidden", !show);
     }
   }
 
@@ -3510,8 +3525,9 @@
     if (!box) return;
     const pauseAutoScroll = () => {
       userLyricsScrollUntil = Date.now() + 4000;
-      if (box === el.lyricsModal && currentLyricsLines.length > 0) {
-        setLyricsDetached(true);
+      if (currentLyricsLines.length > 0) {
+        if (box === el.lyricsModal) setLyricsDetached(true);
+        else if (box === el.sheetLyricsBody) setSheetLyricsDetached(true);
       }
     };
     box.addEventListener("wheel", pauseAutoScroll, { passive: true });
@@ -3522,6 +3538,13 @@
     el.lyricsSyncPill.addEventListener("click", () => {
       userLyricsScrollUntil = 0;
       setLyricsDetached(false);
+      syncActiveLyricLine(true);
+    });
+  }
+  if (el.sheetLyricsSyncPill) {
+    el.sheetLyricsSyncPill.addEventListener("click", () => {
+      userLyricsScrollUntil = 0;
+      setSheetLyricsDetached(false);
       syncActiveLyricLine(true);
     });
   }
@@ -3620,7 +3643,7 @@
         const isDesktop = container === el.lyricsBody;
         const canAutoScroll = isDesktop
           ? forceScroll || !lyricsManualDetached
-          : forceScroll || Date.now() >= userLyricsScrollUntil;
+          : forceScroll || !sheetLyricsDetached;
         if (canAutoScroll) {
           const activeEl = nodes[activeLyricIndex];
           const scroller = isDesktop && el.lyricsModal ? el.lyricsModal : container;
@@ -3720,6 +3743,7 @@
               el.libraryAudio.currentTime = line.time;
               if (el.libraryAudio.paused) el.libraryAudio.play().catch(() => {});
               setLyricsDetached(false);
+              setSheetLyricsDetached(false);
               syncActiveLyricLine(true);
               startLyricsRaf();
             });
