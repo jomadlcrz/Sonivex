@@ -2726,10 +2726,10 @@ html.modal-open {
 
 .lyrics-stage {
   position: fixed;
-  top: 69px;
+  top: 66px;
   left: 0;
   right: 0;
-  bottom: 72px;
+  bottom: 68px;
   z-index: 800;
   background-color: var(--bg-page);
   overflow-y: auto;
