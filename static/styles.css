@@ -2618,8 +2618,8 @@ body.has-sticky-player .toast-container {
 }
 
 /* Keyboard Shortcuts Modal (Ctrl + / or ?) */
-html.modal-open,
-body.modal-open {
+/* Lock scroll on <html> only so position:sticky on .site-header never un-sticks inside <body> */
+html.modal-open {
   overflow: hidden;
 }
 
