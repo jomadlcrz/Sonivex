@@ -950,22 +950,21 @@
 
     <!-- Desktop Full-Stage Lyrics View (sits between Header and Bottom Player Bar) -->
     <div id="lyrics-modal" class="lyrics-stage hidden" role="region" aria-label="Synced Lyrics">
-      <div class="container lyrics-stage-inner">
-        <div class="lyrics-stage-header">
-          <div class="lyrics-stage-title-wrap">
-            <h2 id="lyrics-modal-title" class="lyrics-stage-title">Lyrics</h2>
-            <p id="lyrics-modal-sub" class="shortcuts-modal-sub hidden"></p>
-          </div>
-          <div class="lyrics-header-actions">
-            <button type="button" id="lyrics-refresh-btn" class="icon-btn" title="Refresh lyrics" aria-label="Refresh lyrics">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            </button>
-          </div>
+      <div class="lyrics-stage-header">
+        <div class="lyrics-stage-title-wrap">
+          <h2 id="lyrics-modal-title" class="lyrics-stage-title">Lyrics</h2>
+          <p id="lyrics-modal-sub" class="shortcuts-modal-sub hidden"></p>
         </div>
+      </div>
+      <div class="container lyrics-stage-inner">
         <div id="lyrics-body" class="lyrics-body lyrics-stage-body">
           <p class="lyrics-status">Play a track to view lyrics.</p>
         </div>
       </div>
+      <button type="button" id="lyrics-sync-pill" class="lyrics-sync-pill hidden" aria-label="Sync lyrics to current playback">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="9" y1="6" x2="9" y2="18"/><line x1="14" y1="9" x2="14" y2="15"/><line x1="19" y1="4" x2="19" y2="20"/></svg>
+        <span>Sync</span>
+      </button>
     </div>
 
     <!-- Live Toast Notifications -->

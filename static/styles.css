@@ -268,7 +268,8 @@ body {
 
 /* Header */
 .site-header {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 900;
   width: 100%;
   background-color: var(--bg-chrome);
@@ -2740,22 +2741,71 @@ body.modal-open {
   width: 100%;
   max-width: 780px;
   margin: 0 auto;
-  padding: 20px 24px 64px;
+  padding: 8px 24px 72px;
   display: flex;
   flex-direction: column;
 }
 
 .lyrics-stage-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border-light);
-  flex-shrink: 0;
-  max-height: 70px;
+  padding: 14px 28px;
+  background-color: var(--bg-page);
+  max-height: 68px;
   overflow: hidden;
   transition: opacity 0.3s ease, max-height 0.35s ease, padding 0.35s ease;
+}
+
+.lyrics-stage-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lyrics-sync-pill {
+  position: fixed;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 850;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 999px;
+  background-color: var(--ink-primary);
+  color: var(--bg-white);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: transform 0.16s ease, opacity 0.2s ease;
+}
+
+.lyrics-sync-pill:hover {
+  transform: translateX(-50%) scale(1.04);
+}
+
+[data-theme="dark"] .lyrics-sync-pill {
+  background-color: #ffffff;
+  color: #111114;
+}
+
+body.lyrics-idle .lyrics-sync-pill {
+  bottom: 24px;
 }
 
 /* Auto-hide immersive mode when user is idle in Lyrics view */
